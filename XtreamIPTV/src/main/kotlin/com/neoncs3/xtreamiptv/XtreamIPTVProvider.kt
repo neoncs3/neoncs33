@@ -46,7 +46,8 @@ class XtreamIPTVProvider : MainAPI() {
         val id: String,
         val extension: String,
         val title: String,
-        val poster: String
+        val poster: String,
+        val directSource: String
     )
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
@@ -67,12 +68,14 @@ class XtreamIPTVProvider : MainAPI() {
         id: String,
         extension: String,
         title: String,
-        poster: String?
+        poster: String?,
+        directSource: String?
     ): String {
         val query = listOf(
             "ext" to extension,
             "name" to title,
-            "poster" to poster.orEmpty()
+            "poster" to poster.orEmpty(),
+            "direct" to directSource.orEmpty()
         ).joinToString("&") { (key, value) -> "$key=${enc(value)}" }
         return "xtream://${profile.id}/$kind/$id?$query"
     }
@@ -97,7 +100,8 @@ class XtreamIPTVProvider : MainAPI() {
                     if (kind == "live") "ts" else "mp4"
                 },
                 title = query["name"].orEmpty().ifBlank { "IPTV" },
-                poster = query["poster"].orEmpty()
+                poster = query["poster"].orEmpty(),
+                directSource = query["direct"].orEmpty()
             )
         }.getOrNull()
     }
@@ -235,6 +239,55 @@ class XtreamIPTVProvider : MainAPI() {
         }
     }
 
+    private suspend fun mediaServerBase(profile: XtreamProfile): String {
+        val root = runCatching { JSONObject(apiText(profile, null)) }.getOrNull()
+            ?: return profile.server.trimEnd('/')
+        val info = root.optJSONObject("server_info") ?: return profile.server.trimEnd('/')
+        val inputUri = runCatching { URI(profile.server) }.getOrNull()
+
+        val protocol = jsonText(info, "server_protocol").lowercase()
+            .takeIf { it == "http" || it == "https" }
+            ?: inputUri?.scheme?.lowercase()
+            ?: "http"
+
+        val serverValue = jsonText(info, "url")
+        val serverUri = runCatching {
+            if (serverValue.isBlank()) inputUri
+            else URI(if (serverValue.contains("://")) serverValue else "$protocol://$serverValue")
+        }.getOrNull() ?: inputUri ?: return profile.server.trimEnd('/')
+
+        val host = serverUri.host ?: inputUri?.host ?: return profile.server.trimEnd('/')
+        val portField = if (protocol == "https") {
+            jsonText(info, "https_port")
+        } else {
+            jsonText(info, "port")
+        }
+        val port = portField.toIntOrNull()
+            ?: serverUri.port.takeIf { it > 0 }
+            ?: inputUri?.port?.takeIf { it > 0 }
+            ?: -1
+        val path = serverUri.path?.trimEnd('/').orEmpty()
+            .ifBlank { inputUri?.path?.trimEnd('/').orEmpty() }
+
+        return runCatching {
+            URI(protocol, null, host, port, path, null, null).toASCIIString().trimEnd('/')
+        }.getOrElse { profile.server.trimEnd('/') }
+    }
+
+    private suspend fun allowedLiveExtensions(profile: XtreamProfile, preferred: String): List<String> {
+        val root = runCatching { JSONObject(apiText(profile, null)) }.getOrNull()
+            ?: return listOf(preferred, "ts", "m3u8").distinct()
+        val formats = root.optJSONObject("user_info")?.optJSONArray("allowed_output_formats")
+        val allowed = mutableListOf<String>()
+        if (formats != null) {
+            for (index in 0 until formats.length()) {
+                val format = formats.optString(index).lowercase().removePrefix(".")
+                if (format in setOf("ts", "m3u8")) allowed.add(format)
+            }
+        }
+        return (listOf(preferred) + allowed + listOf("ts", "m3u8")).distinct()
+    }
+
     private fun jsonText(item: JSONObject, vararg keys: String): String {
         for (key in keys) {
             val value = item.optString(key, "").trim()
@@ -271,7 +324,9 @@ class XtreamIPTVProvider : MainAPI() {
             .lowercase()
             .removePrefix(".")
             .takeIf { it.matches(Regex("[A-Za-z0-9]+")) } ?: "ts"
-        val route = routeUrl(profile, "live", id, extension, title, poster)
+        val directSource = jsonText(item, "direct_source", "directSource")
+            .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+        val route = routeUrl(profile, "live", id, extension, title, poster, directSource)
 
         return newLiveSearchResponse(title, route, TvType.Live) {
             posterUrl = poster
@@ -385,36 +440,70 @@ class XtreamIPTVProvider : MainAPI() {
         val profile = XtreamProfileStore.byId(appContext, route.profileId) ?: return false
         val user = Uri.encode(profile.username)
         val password = Uri.encode(profile.password)
-        val initialExtension = route.extension
-            .takeIf { it.matches(Regex("[A-Za-z0-9]+")) } ?: "ts"
-        val extensions = listOf(initialExtension, "ts", "m3u8").distinct()
-        val referer = profile.server.trimEnd('/') + "/"
 
-        extensions.forEach { extension ->
-            val streamUrl = profile.server.trimEnd('/') + "/live/" + user + "/" +
-                password + "/" + route.id + "." + extension
-            val type = if (extension.equals("m3u8", true)) {
-                ExtractorLinkType.M3U8
-            } else {
-                ExtractorLinkType.VIDEO
+        val mediaBase = mediaServerBase(profile)
+        val extensions = allowedLiveExtensions(profile, route.extension)
+        val referer = mediaBase.trimEnd('/') + "/"
+        val urls = linkedSetOf<String>()
+
+        // Some panels expose a ready-to-play URL per channel.
+        if (route.directSource.startsWith("http://", true) ||
+            route.directSource.startsWith("https://", true)
+        ) {
+            urls.add(route.directSource)
+        }
+
+        // Use server_info host and port, not just the API URL entered in settings.
+        for (extension in extensions) {
+            urls.add(
+                mediaBase.trimEnd('/') + "/live/" + user + "/" +
+                    password + "/" + route.id + "." + extension
+            )
+        }
+
+        // A few compatible panels require a stream URL without a suffix.
+        urls.add(
+            mediaBase.trimEnd('/') + "/live/" + user + "/" +
+                password + "/" + route.id
+        )
+
+        // Keep the entered API host as fallback if server_info points elsewhere.
+        if (!mediaBase.equals(profile.server.trimEnd('/'), true)) {
+            for (extension in extensions) {
+                urls.add(
+                    profile.server.trimEnd('/') + "/live/" + user + "/" +
+                        password + "/" + route.id + "." + extension
+                )
+            }
+        }
+
+        urls.forEach { streamUrl ->
+            val cleanUrl = streamUrl.substringBefore("?").substringBefore("#")
+            val isHls = cleanUrl.endsWith(".m3u8", true)
+            val label = when {
+                route.directSource == streamUrl -> "Doğrudan"
+                isHls -> "HLS"
+                cleanUrl.endsWith(".ts", true) -> "TS"
+                else -> "Otomatik"
             }
             callback(
                 newExtractorLink(
                     source = name,
-                    name = route.title + " (" + extension.uppercase() + ")",
+                    name = route.title + " (" + label + ")",
                     url = streamUrl,
-                    type = type
+                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
                 ) {
                     this.referer = referer
                     quality = Qualities.Unknown.value
                     headers = mapOf(
                         "User-Agent" to userAgent,
                         "Referer" to referer,
-                        "Accept" to "*/*"
+                        "Accept" to "*/*",
+                        "Connection" to "keep-alive"
                     )
                 }
             )
         }
-        return true
+        return urls.isNotEmpty()
     }
 }
