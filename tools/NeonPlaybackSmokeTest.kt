@@ -873,7 +873,7 @@ class NeonPlaybackSmokeTest {
             val response = app.get(
                 api.mainUrl,
                 headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/154.0 Safari/537.36",
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
                     "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
                 ),
                 timeout = 8_000L,
@@ -889,10 +889,12 @@ class NeonPlaybackSmokeTest {
         if (originProbe != null &&
             (originProbe.first == 403 || originProbe.first == 429 || originProbe.second)
         ) {
-            return Result(
-                provider = target.name,
-                status = "BLOCKED",
-                error = "Provider origin erişimi engellendi HTTP ${originProbe.first}" +
+            // A generic origin probe may be challenged even when the plugin's
+            // Android request can reach the station page. Continue with the real test.
+            Log.w(
+                "NEON_PLAYBACK",
+                "Origin probe warning for " + target.name +
+                    ": HTTP " + originProbe.first +
                     if (originProbe.second) " (anti-bot challenge)" else "",
             )
         }
