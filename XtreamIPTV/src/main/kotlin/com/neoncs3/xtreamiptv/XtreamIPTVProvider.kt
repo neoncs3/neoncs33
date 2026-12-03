@@ -2,6 +2,7 @@ package com.neoncs3.xtreamiptv
 
 import android.content.Context
 import android.net.Uri
+import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.json.JSONArray
@@ -71,54 +72,62 @@ class XtreamIPTVProvider : MainAPI() {
         poster: String?,
         directSource: String?
     ): String {
-        val query = listOf(
-            "ext" to extension,
-            "name" to title,
-            "poster" to poster.orEmpty(),
-            "direct" to directSource.orEmpty()
-        ).joinToString("&") { (key, value) -> "$key=${enc(value)}" }
-        return "xtream://${profile.id}/$kind/$id?$query"
+        // Follow KayraLive's proven routing pattern: keep channel metadata in a
+        // URL-safe Base64 payload instead of relying on custom URI authority,
+        // query parsing, or special characters in channel names and stream URLs.
+        val payload = JSONObject()
+            .put("profileId", profile.id)
+            .put("kind", kind)
+            .put("id", id)
+            .put("extension", extension)
+            .put("title", title)
+            .put("poster", poster.orEmpty())
+            .put("directSource", directSource.orEmpty())
+            .toString()
+        val encoded = Base64.encodeToString(
+            payload.toByteArray(Charsets.UTF_8),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        return "neonxtream://channel/$encoded"
     }
 
     private fun parseRoute(raw: String): Route? {
-        // CloudStream passes this value back as the provider's data URL. Avoid
-        // java.net.URI.host here: custom-scheme authorities are not consistently
-        // exposed as hosts on Android for UUID-like profile IDs.
+        // Same stable channel-token concept as KayraLive: custom scheme + a
+        // single Base64 URL-safe path segment. No URI.host/rawQuery dependency.
+        val prefix = "neonxtream://channel/"
+        if (!raw.startsWith(prefix, ignoreCase = true)) return null
+        val encoded = raw.substring(prefix.length).substringBefore('#').trim()
+        if (encoded.isBlank() || encoded.contains('/')) return null
+
         return runCatching {
-            val value = raw.trim().substringBefore("#")
-            val prefix = "xtream://"
-            if (!value.startsWith(prefix, ignoreCase = true)) return null
-
-            val payload = value.substring(prefix.length)
-            val pathAndQuery = payload.substringAfter('/', missingDelimiterValue = "")
-            if (pathAndQuery.isBlank()) return null
-
-            val profileId = payload.substringBefore('/')
-            if (profileId.isBlank() || !profileId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) return null
-
-            val path = pathAndQuery.substringBefore('?').trim('/')
-            val parts = path.split('/').filter { it.isNotBlank() }
-            if (parts.size != 2) return null
-
-            val kind = parts[0]
-            val id = parts[1]
-            if (kind != "live" || !id.matches(Regex("[A-Za-z0-9_-]+"))) return null
-
-            val queryString = pathAndQuery.substringAfter('?', missingDelimiterValue = "")
-            val query = queryString.split('&')
-                .filter { it.isNotBlank() }
-                .associate { part ->
-                    dec(part.substringBefore('=')) to dec(part.substringAfter('=', ""))
-                }
+            val decoded = String(
+                Base64.decode(
+                    encoded,
+                    Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+                ),
+                Charsets.UTF_8
+            )
+            val json = JSONObject(decoded)
+            val profileId = json.optString("profileId").trim()
+            val kind = json.optString("kind").trim()
+            val id = json.optString("id").trim()
+            val extension = json.optString("extension").trim().lowercase()
+                .ifBlank { "ts" }
+            if (profileId.isBlank() ||
+                !profileId.matches(Regex("[A-Za-z0-9_-]{1,80}")) ||
+                kind != "live" ||
+                !id.matches(Regex("[A-Za-z0-9_-]+")) ||
+                !extension.matches(Regex("[A-Za-z0-9]{1,8}"))
+            ) return null
 
             Route(
                 profileId = profileId,
                 kind = kind,
                 id = id,
-                extension = query["ext"].orEmpty().ifBlank { "ts" },
-                title = query["name"].orEmpty().ifBlank { "IPTV" },
-                poster = query["poster"].orEmpty(),
-                directSource = query["direct"].orEmpty()
+                extension = extension,
+                title = json.optString("title").ifBlank { "IPTV" },
+                poster = json.optString("poster"),
+                directSource = json.optString("directSource")
             )
         }.getOrNull()
     }
