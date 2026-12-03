@@ -338,12 +338,13 @@ class CanliRadyoDinleProvider : MainAPI() {
 
         document.select(
             "audio[src], audio source[src], audio[data-src], audio source[data-src], " +
-                "source[src], source[data-src], video[src], video source[src], " +
+                "source[src], source[data-src], video[src], video source[src], a[href], " +
                 "[data-file], [data-stream], [data-audio], [data-url], [data-playlist]"
         ).forEach { node ->
             sequenceOf(
                 node.attr("src"),
                 node.attr("data-src"),
+                node.attr("href"),
                 node.attr("data-file"),
                 node.attr("data-stream"),
                 node.attr("data-audio"),
