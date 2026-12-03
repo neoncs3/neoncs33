@@ -109,7 +109,7 @@ internal object XtreamProfileStore {
 
         return runCatching {
             val uri = URI(value)
-            val scheme = uri.scheme?.lowercase()
+            val scheme = uri.scheme?.lowercase() ?: return null
             if (scheme !in setOf("http", "https") ||
                 uri.host.isNullOrBlank() ||
                 uri.rawUserInfo != null
