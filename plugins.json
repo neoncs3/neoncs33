@@ -43,6 +43,26 @@
         "name": "AutoDaddyliveApp"
     },
     {
+        "iconUrl": "https://www.canliradyodinle.fm/favicon.ico",
+        "fileHash": "sha256-2f835f88881b26935a876e35a9a773606bfad07a91a44876cfb0a755ae6e365f",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 61880,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Live"
+        ],
+        "version": 1,
+        "internalName": "CanliRadyoDinle",
+        "description": "canliradyodinle.fm canl\u0131 radyo istasyonlar\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/CanliRadyoDinle.cs3",
+        "name": "CanliRadyoDinle"
+    },
+    {
         "iconUrl": "https://dizican.cc/favicon.ico",
         "fileHash": "sha256-5906971ea4f2096b0bee833efd35714803b12aaa8460effafb0a6b11b14ba09b",
         "apiVersion": 1,
@@ -150,5 +170,26 @@
         "description": "DaddyLive 24/7 canl\u0131 TV kanallar\u0131 (thedaddy.li)",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/TheDaddyLive.cs3",
         "name": "TheDaddyLive"
+    },
+    {
+        "fileHash": "sha256-e635cafd296c3edc47ab3f1ba4057558258bfb82f8ae460b302b93dee988a4fd",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 71789,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Live",
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "XtreamIPTV",
+        "description": "Xtream Codes IPTV - \u00e7oklu hesap profilleri, canl\u0131 TV, film ve dizi",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/XtreamIPTV.cs3",
+        "name": "XtreamIPTV"
     }
 ]
