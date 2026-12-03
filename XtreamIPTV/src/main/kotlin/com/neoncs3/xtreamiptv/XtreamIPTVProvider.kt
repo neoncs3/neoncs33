@@ -71,7 +71,7 @@ class XtreamIPTVProvider : MainAPI() {
             "ext" to extension,
             "name" to title,
             "poster" to poster.orEmpty()
-        ).joinToString("&") { (key, value) -> "$key=$value" }
+        ).joinToString("&") { (key, value) -> "$key=${enc(value)}" }
         return "xtream://${profile.id}/$kind/$id?$query"
     }
 
@@ -92,7 +92,7 @@ class XtreamIPTVProvider : MainAPI() {
                 kind = kind,
                 id = id,
                 extension = query["ext"].orEmpty().ifBlank {
-                    if (kind == "live") "m3u8" else "mp4"
+                    if (kind == "live") "ts" else "mp4"
                 },
                 title = query["name"].orEmpty().ifBlank { "IPTV" },
                 poster = query["poster"].orEmpty()
@@ -220,7 +220,7 @@ class XtreamIPTVProvider : MainAPI() {
         val poster = jsonText(item, "stream_icon", "cover", "movie_image")
             .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
         val extension = jsonText(item, "container_extension").ifBlank {
-            if (kind == "live") "m3u8" else "mp4"
+            if (kind == "live") "ts" else "mp4"
         }.lowercase()
         val route = routeUrl(profile, kind, id, extension, title, poster)
 
@@ -439,37 +439,53 @@ class XtreamIPTVProvider : MainAPI() {
         val password = Uri.encode(profile.password)
         val extension = route.extension.takeIf {
             it.matches(Regex("[A-Za-z0-9]+"))
-        } ?: if (route.kind == "live") "m3u8" else "mp4"
+        } ?: if (route.kind == "live") "ts" else "mp4"
 
-        val streamPath = when (route.kind) {
-            "live" -> "live/$user/$password/$safeId.$extension"
-            "movie" -> "movie/$user/$password/$safeId.$extension"
-            "episode" -> "series/$user/$password/$safeId.$extension"
-            else -> return false
-        }
-        val streamUrl = profile.server.trimEnd('/') + "/" + streamPath
-        val linkType = if (extension.equals("m3u8", true)) {
-            ExtractorLinkType.M3U8
+        // Xtream panels do not all expose the same live-stream format.
+        // Prefer the format supplied by the panel, then offer TS and HLS fallbacks.
+        val extensions = if (route.kind == "live") {
+            listOf(extension, "ts", "m3u8").distinct()
         } else {
-            ExtractorLinkType.VIDEO
+            listOf(extension)
         }
 
-        callback(
-            newExtractorLink(
-                source = name,
-                name = route.title,
-                url = streamUrl,
-                type = linkType
-            ) {
-                referer = profile.server.trimEnd('/') + "/"
-                quality = Qualities.Unknown.value
-                headers = mapOf(
-                    "User-Agent" to userAgent,
-                    "Referer" to profile.server.trimEnd('/') + "/",
-                    "Accept" to "*/*"
-                )
+        val referer = profile.server.trimEnd('/') + "/"
+        extensions.forEach { streamExtension ->
+            val streamPath = when (route.kind) {
+                "live" -> "live/$user/$password/$safeId.$streamExtension"
+                "movie" -> "movie/$user/$password/$safeId.$streamExtension"
+                "episode" -> "series/$user/$password/$safeId.$streamExtension"
+                else -> return false
             }
-        )
+            val streamUrl = profile.server.trimEnd('/') + "/" + streamPath
+            val linkType = if (streamExtension.equals("m3u8", true)) {
+                ExtractorLinkType.M3U8
+            } else {
+                ExtractorLinkType.VIDEO
+            }
+            val linkName = if (route.kind == "live") {
+                "\${route.title} (\${streamExtension.uppercase()})"
+            } else {
+                route.title
+            }
+
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = linkName,
+                    url = streamUrl,
+                    type = linkType
+                ) {
+                    this.referer = referer
+                    quality = Qualities.Unknown.value
+                    headers = mapOf(
+                        "User-Agent" to userAgent,
+                        "Referer" to referer,
+                        "Accept" to "*/*"
+                    )
+                }
+            )
+        }
         return true
     }
 }
