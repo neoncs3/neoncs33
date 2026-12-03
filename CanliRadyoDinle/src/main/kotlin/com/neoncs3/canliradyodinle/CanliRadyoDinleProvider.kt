@@ -507,6 +507,23 @@ class CanliRadyoDinleProvider : MainAPI() {
         }
         if (emitted > 0) return true
 
+        // Public HLS endpoint listed for Radyo D on its broadcaster CDN.
+        // This fallback is limited to the matching station page.
+        val stationPath = runCatching { URI(pageUrl).path.orEmpty().lowercase() }.getOrDefault("")
+        if (stationPath.endsWith("/radyo-d-dinle.html")) {
+            val officialRadyoD = "https://moondigitaledge2.radyotvonline.net/radyod/playlist.m3u8"
+            emitRadioLink(
+                officialRadyoD,
+                "https://www.radyod.com/",
+                mapOf(
+                    "User-Agent" to userAgent,
+                    "Referer" to "https://www.radyod.com/"
+                ),
+                callback
+            )
+            return true
+        }
+
         // Final fallback: run the station's JavaScript player in WebView and capture
         // the actual stream request instead of guessing an address.
         val audioRequestPattern = Regex(
