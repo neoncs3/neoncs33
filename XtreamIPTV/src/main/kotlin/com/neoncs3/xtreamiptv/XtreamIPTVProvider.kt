@@ -239,53 +239,77 @@ class XtreamIPTVProvider : MainAPI() {
         }
     }
 
-    private suspend fun mediaServerBase(profile: XtreamProfile): String {
+    /**
+     * The API endpoint and media endpoint can use different hosts/ports.
+     * Try the server_info endpoint first, then its advertised HTTP/HTTPS ports,
+     * and retain the user-entered URL as a fallback.
+     */
+    private suspend fun mediaServerBases(profile: XtreamProfile): List<String> {
+        val fallback = profile.server.trimEnd('/')
         val root = runCatching { JSONObject(apiText(profile, null)) }.getOrNull()
-            ?: return profile.server.trimEnd('/')
-        val info = root.optJSONObject("server_info") ?: return profile.server.trimEnd('/')
+            ?: return listOf(fallback)
+        val info = root.optJSONObject("server_info") ?: return listOf(fallback)
         val inputUri = runCatching { URI(profile.server) }.getOrNull()
 
         val protocol = jsonText(info, "server_protocol").lowercase()
             .takeIf { it == "http" || it == "https" }
-            ?: inputUri?.scheme?.lowercase()
+            ?: inputUri?.scheme?.lowercase()?.takeIf { it == "http" || it == "https" }
             ?: "http"
 
         val serverValue = jsonText(info, "url")
         val serverUri = runCatching {
             if (serverValue.isBlank()) inputUri
             else URI(if (serverValue.contains("://")) serverValue else "$protocol://$serverValue")
-        }.getOrNull() ?: inputUri ?: return profile.server.trimEnd('/')
+        }.getOrNull() ?: inputUri ?: return listOf(fallback)
 
-        val host = serverUri.host ?: inputUri?.host ?: return profile.server.trimEnd('/')
-        val portField = if (protocol == "https") {
-            jsonText(info, "https_port")
-        } else {
-            jsonText(info, "port")
-        }
-        val port = portField.toIntOrNull()
-            ?: serverUri.port.takeIf { it > 0 }
-            ?: inputUri?.port?.takeIf { it > 0 }
-            ?: -1
+        val host = serverUri.host ?: inputUri?.host ?: return listOf(fallback)
+        val httpPort = jsonText(info, "port").toIntOrNull()?.takeIf { it in 1..65535 }
+        val httpsPort = jsonText(info, "https_port").toIntOrNull()?.takeIf { it in 1..65535 }
+        val serverUriPort = serverUri.port.takeIf { it in 1..65535 }
+        val inputPort = inputUri?.port?.takeIf { it in 1..65535 }
         val path = serverUri.path?.trimEnd('/').orEmpty()
             .ifBlank { inputUri?.path?.trimEnd('/').orEmpty() }
 
-        return runCatching {
-            URI(protocol, null, host, port, path, null, null).toASCIIString().trimEnd('/')
-        }.getOrElse { profile.server.trimEnd('/') }
+        val bases = linkedSetOf<String>()
+        fun addBase(scheme: String, port: Int?) {
+            if (scheme != "http" && scheme != "https") return
+            runCatching {
+                URI(scheme, null, host, port ?: -1, path, null, null)
+                    .toASCIIString()
+                    .trimEnd('/')
+            }.getOrNull()?.let(bases::add)
+        }
+
+        val preferredPort = if (protocol == "https") httpsPort else httpPort
+        addBase(protocol, preferredPort ?: serverUriPort ?: inputPort)
+        httpPort?.let { addBase("http", it) }
+        httpsPort?.let { addBase("https", it) }
+        addBase(serverUri.scheme?.lowercase() ?: protocol, serverUriPort)
+        inputUri?.let {
+            val inputScheme = it.scheme?.lowercase()
+            if (inputScheme == "http" || inputScheme == "https") addBase(inputScheme, inputPort)
+        }
+        bases.add(fallback)
+        return bases.toList()
     }
 
     private suspend fun allowedLiveExtensions(profile: XtreamProfile, preferred: String): List<String> {
         val root = runCatching { JSONObject(apiText(profile, null)) }.getOrNull()
-            ?: return listOf(preferred, "ts", "m3u8").distinct()
+            ?: return listOf(preferred, "m3u8", "ts").distinct()
         val formats = root.optJSONObject("user_info")?.optJSONArray("allowed_output_formats")
-        val allowed = mutableListOf<String>()
-        if (formats != null) {
+
+        // If the panel declares permitted formats, use only those formats and honor its order.
+        if (formats != null && formats.length() > 0) {
+            val allowed = mutableListOf<String>()
             for (index in 0 until formats.length()) {
                 val format = formats.optString(index).lowercase().removePrefix(".")
-                if (format in setOf("ts", "m3u8")) allowed.add(format)
+                if (format in setOf("m3u8", "ts") && format !in allowed) allowed.add(format)
             }
+            return allowed
         }
-        return (listOf(preferred) + allowed + listOf("ts", "m3u8")).distinct()
+
+        // Older or non-standard panels may omit allowed_output_formats.
+        return listOf(preferred, "m3u8", "ts").distinct()
     }
 
     private fun jsonText(item: JSONObject, vararg keys: String): String {
@@ -441,47 +465,45 @@ class XtreamIPTVProvider : MainAPI() {
         val user = Uri.encode(profile.username)
         val password = Uri.encode(profile.password)
 
-        val mediaBase = mediaServerBase(profile)
+        val bases = mediaServerBases(profile)
         val extensions = allowedLiveExtensions(profile, route.extension)
-        val referer = mediaBase.trimEnd('/') + "/"
-        val urls = linkedSetOf<String>()
+        // Each candidate uses its own origin as Referer. direct_source may be served
+        // from a CDN rather than the Xtream API/media host.
+        val urls = linkedMapOf<String, String>()
 
-        // Some panels expose a ready-to-play URL per channel.
         if (route.directSource.startsWith("http://", true) ||
             route.directSource.startsWith("https://", true)
         ) {
-            urls.add(route.directSource)
+            val directReferer = runCatching {
+                val directUri = URI(route.directSource)
+                URI(directUri.scheme, null, directUri.host, directUri.port, "/", null, null).toASCIIString()
+            }.getOrDefault("")
+            urls[route.directSource] = directReferer
         }
 
-        // Use server_info host and port, not just the API URL entered in settings.
-        for (extension in extensions) {
-            urls.add(
-                mediaBase.trimEnd('/') + "/live/" + user + "/" +
-                    password + "/" + route.id + "." + extension
+        for (base in bases) {
+            val baseReferer = base.trimEnd('/') + "/"
+            for (extension in extensions) {
+                urls.putIfAbsent(
+                    baseReferer.trimEnd('/') + "/live/" + user + "/" +
+                        password + "/" + route.id + "." + extension,
+                    baseReferer
+                )
+            }
+
+            // Some compatible panels expose a rewrite-style URL without an extension.
+            urls.putIfAbsent(
+                baseReferer.trimEnd('/') + "/live/" + user + "/" +
+                    password + "/" + route.id,
+                baseReferer
             )
         }
 
-        // A few compatible panels require a stream URL without a suffix.
-        urls.add(
-            mediaBase.trimEnd('/') + "/live/" + user + "/" +
-                password + "/" + route.id
-        )
-
-        // Keep the entered API host as fallback if server_info points elsewhere.
-        if (!mediaBase.equals(profile.server.trimEnd('/'), true)) {
-            for (extension in extensions) {
-                urls.add(
-                    profile.server.trimEnd('/') + "/live/" + user + "/" +
-                        password + "/" + route.id + "." + extension
-                )
-            }
-        }
-
-        urls.forEach { streamUrl ->
+        urls.forEach { (streamUrl, referer) ->
             val cleanUrl = streamUrl.substringBefore("?").substringBefore("#")
             val isHls = cleanUrl.endsWith(".m3u8", true)
             val label = when {
-                route.directSource == streamUrl -> "Doğrudan"
+                streamUrl == route.directSource -> "Doğrudan"
                 isHls -> "HLS"
                 cleanUrl.endsWith(".ts", true) -> "TS"
                 else -> "Otomatik"
