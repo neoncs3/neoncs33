@@ -53,6 +53,7 @@ class NeonPlaybackSmokeTest {
         // Check DiziDad's actual LoadResponse episode poster data and fetch a few image URLs
         // through the same HTTP client/User-Agent as the installed CloudStream app.
         val posterOnly: Boolean = false,
+        val directLive: Boolean = false,
     )
     data class Result(
         val provider: String,
@@ -65,6 +66,15 @@ class NeonPlaybackSmokeTest {
     )
 
     private val targets = listOf(
+        Target(
+            name = "Canlı Radyo Dinle • Radyo D",
+            queries = emptyList(),
+            directUrls = listOf("https://www.canliradyodinle.fm/radyo-d-dinle.html"),
+            pluginInternalName = "CanliRadyoDinle",
+            directOnly = true,
+            apiName = "Canlı Radyo Dinle",
+            directLive = true,
+        ),
         Target(
             name = "NewTVLive • canlı yayın testi",
             queries = listOf("TRT", "Spor", "beIN"),
@@ -577,14 +587,18 @@ class NeonPlaybackSmokeTest {
 
         // Direct control URLs test the provider resolver independently from search.
         for (url in target.directUrls) {
-            val item = if (url.contains("/film/", ignoreCase = true)) {
-                api.newMovieSearchResponse(
+            val item = when {
+                target.directLive -> api.newLiveSearchResponse(
+                    name = target.name,
+                    url = url,
+                    type = TvType.Live,
+                )
+                url.contains("/film/", ignoreCase = true) -> api.newMovieSearchResponse(
                     name = target.name,
                     url = url,
                     type = TvType.Movie,
                 )
-            } else {
-                api.newTvSeriesSearchResponse(
+                else -> api.newTvSeriesSearchResponse(
                     name = target.name,
                     url = url,
                     type = TvType.TvSeries,
@@ -1113,6 +1127,7 @@ class NeonPlaybackSmokeTest {
             if (requestedProviders.any { it.equals("AsyaWatch", true) }) add("AsyaWatch")
             if (requestedProviders.any { it.equals("DiziCaN", true) }) add("DiziCaN")
             if (requestedProviders.any { it.equals("NewTV Live", true) }) add("NewTVLive")
+            if (requestedProviders.any { it.equals("Canlı Radyo Dinle", true) }) add("CanliRadyoDinle")
             if (isEmpty()) addAll(activeTargets.map { it.pluginInternalName ?: it.name })
         }
         val missingPlugins = expectedPlugins - localPlugins.toSet()
