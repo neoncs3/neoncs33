@@ -79,9 +79,9 @@ class CanliRadyoDinleProvider : MainAPI() {
     }
 
     private fun cleanTitle(raw: String): String {
-        return raw.replace(Regex("""\\s+"""), " ")
-            .replace(Regex("""(?i)\\s*(?:canlı\\s+)?radyo\\s+dinle\\s*$"""), "")
-            .replace(Regex("""(?i)\\s+dinle\\s*$"""), "")
+        return raw.replace(Regex("""\s+"""), " ")
+            .replace(Regex("""(?i)\s*(?:canlı\s+)?radyo\s+dinle\s*$"""), "")
+            .replace(Regex("""(?i)\s+dinle\s*$"""), "")
             .trim()
     }
 
@@ -253,11 +253,11 @@ class CanliRadyoDinleProvider : MainAPI() {
     }
 
     private val directAudioRegex = Regex(
-        """(?i)(?:https?:)?//[^\\s"'<>\\]+?\\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\\?[^\\s"'<>\\]*)?"""
+        """(?i)(?:https?:)?//[^\s"'<>\\]+?\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\?[^\s"'<>\\]*)?"""
     )
 
     private val playerValueRegex = Regex(
-        """(?is)["']?(?:file|stream|streamurl|stream_url|audio|audiosrc|audio_url|source|src|url|radio_url|playlist|listen_url)["']?\\s*[:=]\\s*["']([^"'\\s]+)["']"""
+        """(?is)["']?(?:file|stream|streamurl|stream_url|audio|audiosrc|audio_url|source|src|url|radio_url|playlist|listen_url)["']?\s*[:=]\s*["']([^"'\s]+)["']"""
     )
 
     private fun isAudioUrl(raw: String): Boolean {
@@ -276,6 +276,22 @@ class CanliRadyoDinleProvider : MainAPI() {
         return audioExtension || streamPath || streamQuery
     }
 
+    private fun isPlayerStreamUrl(raw: String): Boolean {
+        if (isAudioUrl(raw)) return true
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return false
+        if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) return false
+        val host = uri.host.lowercase()
+        val path = uri.path.orEmpty().lowercase()
+        val extension = path.substringAfterLast('.', "")
+        if (extension in setOf("html", "htm", "js", "css", "json", "png", "jpg", "jpeg", "webp", "svg")) {
+            return false
+        }
+        return uri.host != "www.canliradyodinle.fm" &&
+            (uri.port > 0 || host.contains("radio") || host.contains("radyo") ||
+                host.contains("yayin") || host.contains("stream") ||
+                path.contains("listen") || path.contains("stream"))
+    }
+
     private fun extractAudioCandidates(raw: String, document: Document, base: String): List<String> {
         val normalizedText = raw
             .replace("\\/", "/")
@@ -288,19 +304,22 @@ class CanliRadyoDinleProvider : MainAPI() {
             absoluteUrl(match.value, base)?.takeIf(::isAudioUrl)?.let(found::add)
         }
         playerValueRegex.findAll(normalizedText).forEach { match ->
-            absoluteUrl(match.groupValues[1], base)?.takeIf(::isAudioUrl)?.let(found::add)
+            absoluteUrl(match.groupValues[1], base)?.takeIf(::isPlayerStreamUrl)?.let(found::add)
         }
 
         document.select(
             "audio[src], audio source[src], audio[data-src], audio source[data-src], " +
-                "source[src], source[data-src], a[href]"
+                "source[src], source[data-src], a[href], [data-file], [data-stream], [data-audio]"
         ).forEach { node ->
             val rawUrl = sequenceOf(
                 node.attr("src"),
                 node.attr("data-src"),
-                node.attr("href")
+                node.attr("href"),
+                node.attr("data-file"),
+                node.attr("data-stream"),
+                node.attr("data-audio")
             ).firstOrNull { it.isNotBlank() }.orEmpty()
-            absoluteUrl(rawUrl, base)?.takeIf(::isAudioUrl)?.let(found::add)
+            absoluteUrl(rawUrl, base)?.takeIf(::isPlayerStreamUrl)?.let(found::add)
         }
 
         return found.toList()
@@ -374,12 +393,12 @@ class CanliRadyoDinleProvider : MainAPI() {
             directCandidates.addAll(extractAudioCandidates(scriptText, Document.createShell(scriptUrl), scriptUrl))
         }
 
-        // If a player iframe contains the stream configuration, inspect only a few frames.
+        // Inspect a few embedded players for a direct station stream configuration.
         val frames = document.select("iframe[src], iframe[data-src]")
             .mapNotNull { node ->
                 absoluteUrl(node.attr("src").ifBlank { node.attr("data-src") }, pageUrl)
             }
-            .filter { it.startsWith("http", true) && !it.startsWith(mainUrl, true) }
+            .filter { it != pageUrl }
             .distinct()
             .take(4)
 
@@ -397,15 +416,15 @@ class CanliRadyoDinleProvider : MainAPI() {
         }
         if (emitted > 0) return true
 
-        // Final fallback: let the station page run its JavaScript player in a real WebView
-        // and capture the actual audio/HLS request rather than guessing a stream address.
+        // Final fallback: run the station's JavaScript player in WebView and capture
+        // the actual stream request instead of guessing an address.
         val audioRequestPattern = Regex(
-            """(?i)(?:\\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\\?|$)|/stream(?:/|$|[?;])|/listen(?:/|$|[?;])|/radio(?:/|$|[?;]))"""
+            """(?i)(?:\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\?|$)|/stream(?:/|$|[?;])|/listen(?:/|$|[?;])|/radio(?:/|$|[?;]))"""
         )
         val resolver = WebViewResolver(
             interceptUrl = audioRequestPattern,
             additionalUrls = listOf(
-                Regex("""(?i)(?:\\.m3u8|\\.mp3|\\.aacp?|\\.ogg|/stream|/listen|/radio)""")
+                Regex("""(?i)(?:\.m3u8|\.mp3|\.aacp?|\.ogg|/stream|/listen|/radio)""")
             ),
             userAgent = userAgent,
             useOkhttp = false,
@@ -427,7 +446,7 @@ class CanliRadyoDinleProvider : MainAPI() {
 
         val capturedStreams = requests.mapNotNull { request ->
             val streamUrl = request.url.toString()
-            if (isAudioUrl(streamUrl)) streamUrl to capturedHeaders(request) else null
+            if (isPlayerStreamUrl(streamUrl)) streamUrl to capturedHeaders(request) else null
         }.distinctBy { it.first }.take(6)
 
         capturedStreams.forEach { (streamUrl, requestHeaders) ->
