@@ -260,6 +260,19 @@ class CanliRadyoDinleProvider : MainAPI() {
         """(?is)["']?(?:file|stream|streamurl|stream_url|audio|audiosrc|audio_url|source|src|url|radio_url|playlist|listen_url)["']?\s*[:=]\s*["']([^"'\s]+)["']"""
     )
 
+    private val genericHttpUrlRegex = Regex("""(?i)(?:https?:)?//[^\s"'<>\\]+""")
+
+    private fun normalizePlayerText(raw: String): String = raw
+        .replace("\\/", "/")
+        .replace("\\u0026", "&")
+        .replace("\\u003a", ":")
+        .replace("\\u002f", "/")
+        .replace("\\x3a", ":")
+        .replace("\\x2f", "/")
+        .replace("&amp;", "&")
+        .replace("&#x2F;", "/")
+        .replace("&quot;", "\"")
+
     private fun isAudioUrl(raw: String): Boolean {
         val uri = runCatching { URI(raw) }.getOrNull() ?: return false
         if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) return false
@@ -269,10 +282,12 @@ class CanliRadyoDinleProvider : MainAPI() {
             ".m3u8", ".mp3", ".aac", ".aacp", ".ogg", ".oga",
             ".opus", ".pls", ".m3u", ".asx", ".wma", ".wav"
         ).any { path.endsWith(it) }
-        val streamPath = path.contains("/stream") || path.contains("/listen") ||
-            path.endsWith("/;") || path == "/;"
-        val streamQuery = listOf("mount=", "stream=", "listen=", "type=audio", "format=audio")
-            .any { query.contains(it) }
+        val streamPath = Regex("""/(?:stream|listen|radio|audio)(?:/|$|[;?])""")
+            .containsMatchIn(path) || path.endsWith("/;") || path == "/;"
+        val streamQuery = listOf(
+            "mount=", "stream=", "listen=", "type=audio", "format=audio",
+            "output=mp3", "format=mp3", "audio=", "station="
+        ).any { query.contains(it) }
         return audioExtension || streamPath || streamQuery
     }
 
@@ -282,47 +297,103 @@ class CanliRadyoDinleProvider : MainAPI() {
         if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) return false
         val host = uri.host.lowercase()
         val path = uri.path.orEmpty().lowercase()
+        val query = uri.rawQuery.orEmpty().lowercase()
         val extension = path.substringAfterLast('.', "")
-        if (extension in setOf("html", "htm", "js", "css", "json", "png", "jpg", "jpeg", "webp", "svg")) {
-            return false
-        }
-        return uri.host != "www.canliradyodinle.fm" &&
-            (uri.port > 0 || host.contains("radio") || host.contains("radyo") ||
-                host.contains("yayin") || host.contains("stream") ||
-                path.contains("listen") || path.contains("stream"))
+        if (extension in setOf(
+                "html", "htm", "php", "asp", "aspx", "js", "mjs", "css", "json",
+                "png", "jpg", "jpeg", "webp", "svg", "gif", "ico", "woff", "woff2",
+                "ttf", "map", "xml", "txt"
+            )
+        ) return false
+
+        val siteHost = runCatching { URI(mainUrl).host.orEmpty().lowercase() }.getOrDefault("")
+        val isSiteHost = host == siteHost || (siteHost.isNotBlank() && host.endsWith(".$siteHost"))
+        val hostHint = listOf("radio", "radyo", "yayin", "stream", "audio", "listen", "media")
+            .any(host::contains)
+        val pathHint = listOf("/listen", "/stream", "/radio", "/audio", "/live", "/media")
+            .any(path::contains)
+        val queryHint = listOf("mount=", "stream=", "listen=", "audio=", "format=", "type=", "sid=")
+            .any(query::contains)
+
+        // Radio providers often expose extensionless Icecast/Shoutcast endpoints on
+        // a dedicated port. The old resolver discarded these unless their hostname
+        // happened to contain "radio" or "stream".
+        return !isSiteHost && (uri.port > 0 || hostHint || pathHint || queryHint)
     }
 
     private fun extractAudioCandidates(raw: String, document: Document, base: String): List<String> {
-        val normalizedText = raw
-            .replace("\\/", "/")
-            .replace("\\u0026", "&")
-            .replace("&amp;", "&")
-            .replace("&#x2F;", "/")
+        val normalizedText = normalizePlayerText(raw)
         val found = LinkedHashSet<String>()
 
-        directAudioRegex.findAll(normalizedText).forEach { match ->
-            absoluteUrl(match.value, base)?.takeIf(::isAudioUrl)?.let(found::add)
+        fun addCandidate(value: String) {
+            val trimmed = value.trim().trimEnd(',', ';', ')', ']', '}', '.')
+            absoluteUrl(trimmed, base)?.takeIf(::isPlayerStreamUrl)?.let(found::add)
         }
+
+        directAudioRegex.findAll(normalizedText).forEach { match -> addCandidate(match.value) }
+        genericHttpUrlRegex.findAll(normalizedText).forEach { match -> addCandidate(match.value) }
         playerValueRegex.findAll(normalizedText).forEach { match ->
-            absoluteUrl(match.groupValues[1], base)?.takeIf(::isPlayerStreamUrl)?.let(found::add)
+            addCandidate(match.groupValues[1])
         }
 
         document.select(
             "audio[src], audio source[src], audio[data-src], audio source[data-src], " +
-                "source[src], source[data-src], a[href], [data-file], [data-stream], [data-audio]"
+                "source[src], source[data-src], video[src], video source[src], " +
+                "[data-file], [data-stream], [data-audio], [data-url], [data-playlist]"
         ).forEach { node ->
-            val rawUrl = sequenceOf(
+            sequenceOf(
                 node.attr("src"),
                 node.attr("data-src"),
-                node.attr("href"),
                 node.attr("data-file"),
                 node.attr("data-stream"),
-                node.attr("data-audio")
-            ).firstOrNull { it.isNotBlank() }.orEmpty()
-            absoluteUrl(rawUrl, base)?.takeIf(::isPlayerStreamUrl)?.let(found::add)
+                node.attr("data-audio"),
+                node.attr("data-url"),
+                node.attr("data-playlist")
+            ).filter { it.isNotBlank() }.forEach(::addCandidate)
         }
 
         return found.toList()
+    }
+
+    /**
+     * Some stations publish a PLS/M3U/ASX playlist instead of the actual audio
+     * endpoint. ExoPlayer cannot treat those small playlist files as MP3 audio;
+     * resolve their FileN / media lines first and then emit the real stream URL.
+     */
+    private suspend fun expandAudioPlaylist(url: String, referer: String): List<String> {
+        val extension = runCatching {
+            URI(url).path.orEmpty().substringAfterLast('.', "").lowercase()
+        }.getOrDefault("")
+        if (extension !in setOf("pls", "m3u", "asx")) return listOf(url)
+
+        val response = runCatching {
+            app.get(url, headers = headers(referer), timeout = 12)
+        }.getOrNull() ?: return emptyList()
+        if (response.code !in 200..299) return emptyList()
+
+        val body = normalizePlayerText(response.text)
+        val values = LinkedHashSet<String>()
+
+        when (extension) {
+            "pls" -> {
+                Regex("""(?im)^\s*File\d+\s*=\s*(.+?)\s*$""")
+                    .findAll(body).forEach { values.add(it.groupValues[1].trim()) }
+            }
+            "m3u" -> {
+                body.lineSequence().map { it.trim() }
+                    .filter { it.isNotBlank() && !it.startsWith("#") }
+                    .forEach(values::add)
+            }
+            "asx" -> {
+                Regex("""(?is)<ref\b[^>]*\bhref\s*=\s*["']([^"']+)["']""")
+                    .findAll(body).forEach { values.add(it.groupValues[1].trim()) }
+                genericHttpUrlRegex.findAll(body).forEach { values.add(it.value) }
+            }
+        }
+
+        return values.mapNotNull { value ->
+            absoluteUrl(value, url)?.takeIf(::isPlayerStreamUrl)
+        }.distinct().take(8)
     }
 
     private fun capturedHeaders(request: okhttp3.Request): Map<String, String> {
@@ -410,7 +481,11 @@ class CanliRadyoDinleProvider : MainAPI() {
         }
 
         var emitted = 0
-        directCandidates.take(6).forEach { streamUrl ->
+        val expandedDirect = LinkedHashSet<String>()
+        for (candidate in directCandidates.take(8)) {
+            expandedDirect.addAll(expandAudioPlaylist(candidate, pageUrl))
+        }
+        expandedDirect.take(6).forEach { streamUrl ->
             emitRadioLink(streamUrl, pageUrl, headers(pageUrl), callback)
             emitted++
         }
@@ -419,12 +494,14 @@ class CanliRadyoDinleProvider : MainAPI() {
         // Final fallback: run the station's JavaScript player in WebView and capture
         // the actual stream request instead of guessing an address.
         val audioRequestPattern = Regex(
-            """(?i)(?:\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\?|$)|/stream(?:/|$|[?;])|/listen(?:/|$|[?;])|/radio(?:/|$|[?;]))"""
+            """(?i)(?:\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\?|$)|/stream(?:/|$|[?;])|/listen(?:/|$|[?;])|/radio(?:/|$|[?;])|/audio(?:/|$|[?;])|:\d{2,5}/[^?#]*)"""
         )
         val resolver = WebViewResolver(
             interceptUrl = audioRequestPattern,
             additionalUrls = listOf(
-                Regex("""(?i)(?:\.m3u8|\.mp3|\.aacp?|\.ogg|/stream|/listen|/radio)""")
+                Regex("""(?i)(?:\.m3u8|\.mp3|\.aacp?|\.ogg|/stream|/listen|/radio|/audio)"""),
+                Regex("""(?i)^https?://[^/]+:\d{2,5}/"""),
+                Regex("""(?i)[?&](?:mount|stream|listen|audio|format|type|sid)=""")
             ),
             userAgent = userAgent,
             useOkhttp = false,
@@ -449,9 +526,12 @@ class CanliRadyoDinleProvider : MainAPI() {
             if (isPlayerStreamUrl(streamUrl)) streamUrl to capturedHeaders(request) else null
         }.distinctBy { it.first }.take(6)
 
-        capturedStreams.forEach { (streamUrl, requestHeaders) ->
-            emitRadioLink(streamUrl, pageUrl, requestHeaders, callback)
-            emitted++
+        for ((streamUrl, requestHeaders) in capturedStreams) {
+            val expanded = expandAudioPlaylist(streamUrl, pageUrl)
+            expanded.forEach { finalUrl ->
+                emitRadioLink(finalUrl, pageUrl, requestHeaders, callback)
+                emitted++
+            }
         }
 
         return emitted > 0
