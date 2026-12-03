@@ -1,0 +1,273 @@
+package com.neoncs3.xtreamiptv
+
+import android.app.AlertDialog
+import android.content.Context
+import android.text.InputType
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.util.UUID
+
+internal data class XtreamProfile(
+    val id: String,
+    val name: String,
+    val server: String,
+    val username: String,
+    val password: String
+)
+
+internal object XtreamProfileStore {
+    private const val PREFS = "neon_xtream_iptv_profiles"
+    private const val PROFILES_KEY = "profiles"
+    private const val ACTIVE_KEY = "active_profile"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun all(context: Context): List<XtreamProfile> {
+        val raw = prefs(context).getString(PROFILES_KEY, "[]") ?: "[]"
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val name = item.optString("name").takeIf { it.isNotBlank() } ?: continue
+                    val server = item.optString("server").takeIf { it.isNotBlank() } ?: continue
+                    val username = item.optString("username").takeIf { it.isNotBlank() } ?: continue
+                    val password = item.optString("password").takeIf { it.isNotBlank() } ?: continue
+                    add(XtreamProfile(id, name, server, username, password))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun activeId(context: Context): String? =
+        prefs(context).getString(ACTIVE_KEY, null)
+
+    fun active(context: Context): XtreamProfile? {
+        val profiles = all(context)
+        val activeId = activeId(context)
+        return profiles.firstOrNull { it.id == activeId } ?: profiles.firstOrNull()
+    }
+
+    fun byId(context: Context, id: String): XtreamProfile? =
+        all(context).firstOrNull { it.id == id }
+
+    fun save(context: Context, profiles: List<XtreamProfile>) {
+        val array = JSONArray()
+        profiles.forEach { profile ->
+            array.put(
+                JSONObject()
+                    .put("id", profile.id)
+                    .put("name", profile.name)
+                    .put("server", profile.server)
+                    .put("username", profile.username)
+                    .put("password", profile.password)
+            )
+        }
+        prefs(context).edit().putString(PROFILES_KEY, array.toString()).apply()
+    }
+
+    fun setActive(context: Context, id: String) {
+        prefs(context).edit().putString(ACTIVE_KEY, id).apply()
+    }
+
+    fun delete(context: Context, id: String) {
+        val remaining = all(context).filterNot { it.id == id }
+        save(context, remaining)
+        if (activeId(context) == id) {
+            prefs(context).edit()
+                .putString(ACTIVE_KEY, remaining.firstOrNull()?.id)
+                .apply()
+        }
+    }
+
+    fun normalizeServer(raw: String): String? {
+        var value = raw.trim()
+        if (value.isBlank()) return null
+        if (!value.contains("://")) value = "http://$value"
+        value = value.substringBefore("#").substringBefore("?").trimEnd('/')
+        value = value
+            .removeSuffix("/player_api.php")
+            .removeSuffix("/get.php")
+            .trimEnd('/')
+
+        return runCatching {
+            val uri = URI(value)
+            val scheme = uri.scheme?.lowercase()
+            if (scheme !in setOf("http", "https") ||
+                uri.host.isNullOrBlank() ||
+                uri.rawUserInfo != null
+            ) {
+                null
+            } else {
+                URI(scheme, null, uri.host, uri.port, uri.rawPath?.trimEnd('/').orEmpty(), null, null)
+                    .toString()
+                    .trimEnd('/')
+            }
+        }.getOrNull()
+    }
+}
+
+internal object XtreamProfileSettings {
+    fun show(context: Context) {
+        val profiles = XtreamProfileStore.all(context)
+        val activeId = XtreamProfileStore.activeId(context)
+        val labels = profiles.map { profile ->
+            val marker = if (profile.id == activeId) "✓ " else ""
+            val host = runCatching { URI(profile.server).host }.getOrNull().orEmpty()
+            "$marker${profile.name}  •  $host"
+        }.toTypedArray()
+
+        AlertDialog.Builder(context)
+            .setTitle("Xtream IPTV • Profiller")
+            .setItems(labels) { _, index ->
+                profiles.getOrNull(index)?.let { showProfileActions(context, it) }
+            }
+            .setPositiveButton("Profil Ekle") { _, _ ->
+                showEditor(context, null)
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun showProfileActions(context: Context, profile: XtreamProfile) {
+        val options = arrayOf(
+            if (XtreamProfileStore.activeId(context) == profile.id) "Aktif profil (seçili)" else "Bu profili aktif et",
+            "Profili düzenle",
+            "Profili sil"
+        )
+
+        AlertDialog.Builder(context)
+            .setTitle(profile.name)
+            .setItems(options) { _, index ->
+                when (index) {
+                    0 -> {
+                        XtreamProfileStore.setActive(context, profile.id)
+                        Toast.makeText(context, "Aktif profil: ${profile.name}", Toast.LENGTH_SHORT).show()
+                        show(context)
+                    }
+                    1 -> showEditor(context, profile)
+                    2 -> confirmDelete(context, profile)
+                }
+            }
+            .setNegativeButton("Geri") { _, _ -> show(context) }
+            .show()
+    }
+
+    private fun confirmDelete(context: Context, profile: XtreamProfile) {
+        AlertDialog.Builder(context)
+            .setTitle("Profil silinsin mi?")
+            .setMessage("\"${profile.name}\" hesabı ve cihazda saklanan giriş bilgileri silinecek.")
+            .setPositiveButton("Sil") { _, _ ->
+                XtreamProfileStore.delete(context, profile.id)
+                Toast.makeText(context, "Profil silindi", Toast.LENGTH_SHORT).show()
+                show(context)
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun showEditor(context: Context, existing: XtreamProfile?) {
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+
+        fun addField(hintText: String, value: String, inputTypeValue: Int): EditText {
+            val field = EditText(context).apply {
+                hint = hintText
+                setText(value)
+                inputType = inputTypeValue
+                setSingleLine(true)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            content.addView(field)
+            return field
+        }
+
+        val nameField = addField(
+            "Profil adı (ör. Ev / Spor)",
+            existing?.name.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        )
+        val serverField = addField(
+            "Sunucu URL'si (ör. http://sunucu:8080)",
+            existing?.server.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        )
+        val usernameField = addField(
+            "Kullanıcı adı",
+            existing?.username.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL
+        )
+        val passwordField = addField(
+            "Şifre",
+            existing?.password.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        )
+
+        val scroll = ScrollView(context).apply {
+            addView(content)
+        }
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(if (existing == null) "Yeni IPTV Profili" else "Profili Düzenle")
+            .setView(scroll)
+            .setPositiveButton("Kaydet", null)
+            .setNegativeButton("İptal", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val profileName = nameField.text.toString().trim()
+                val server = XtreamProfileStore.normalizeServer(serverField.text.toString())
+                val username = usernameField.text.toString().trim()
+                val password = passwordField.text.toString()
+
+                val error = when {
+                    profileName.isBlank() -> "Profil adı gir."
+                    server == null -> "Geçerli bir http:// veya https:// sunucu adresi gir."
+                    username.isBlank() -> "Kullanıcı adı gir."
+                    password.isBlank() -> "Şifre gir."
+                    else -> null
+                }
+
+                if (error != null) {
+                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+
+                val saved = XtreamProfile(
+                    id = existing?.id ?: UUID.randomUUID().toString(),
+                    name = profileName,
+                    server = server!!,
+                    username = username,
+                    password = password
+                )
+                val profiles = XtreamProfileStore.all(context).toMutableList()
+                val oldIndex = profiles.indexOfFirst { it.id == saved.id }
+                if (oldIndex >= 0) profiles[oldIndex] = saved else profiles.add(saved)
+                XtreamProfileStore.save(context, profiles)
+
+                if (XtreamProfileStore.activeId(context).isNullOrBlank()) {
+                    XtreamProfileStore.setActive(context, saved.id)
+                }
+
+                dialog.dismiss()
+                Toast.makeText(context, "Profil kaydedildi", Toast.LENGTH_SHORT).show()
+                show(context)
+            }
+        }
+        dialog.show()
+    }
+}

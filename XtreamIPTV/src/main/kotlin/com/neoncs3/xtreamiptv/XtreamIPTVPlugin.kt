@@ -1,0 +1,17 @@
+package com.neoncs3.xtreamiptv
+
+import android.content.Context
+import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
+import com.lagradost.cloudstream3.plugins.Plugin
+
+@CloudstreamPlugin
+class XtreamIPTVPlugin : Plugin() {
+    override fun load(context: Context) {
+        super.load(context)
+        val appContext = context.applicationContext
+        registerMainAPI(XtreamIPTVProvider(appContext))
+        openSettings = { settingsContext ->
+            XtreamProfileSettings.show(settingsContext)
+        }
+    }
+}
