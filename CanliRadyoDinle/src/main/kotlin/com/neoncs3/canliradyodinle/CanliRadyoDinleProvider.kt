@@ -423,12 +423,27 @@ class CanliRadyoDinleProvider : MainAPI() {
                 url = url,
                 type = type
             ) {
-                this.referer = referer
+                val capturedReferer = requestHeaders.entries
+                    .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
+                    ?.value
+                    ?.takeIf { it.isNotBlank() }
+                    ?: referer
+                val capturedUserAgent = requestHeaders.entries
+                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                    ?.value
+                    ?.takeIf { it.isNotBlank() }
+                    ?: userAgent
+                val capturedAccept = requestHeaders.entries
+                    .firstOrNull { it.key.equals("Accept", ignoreCase = true) }
+                    ?.value
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "*/*"
+                this.referer = capturedReferer
                 this.quality = Qualities.Unknown.value
                 this.headers = requestHeaders + mapOf(
-                    "User-Agent" to userAgent,
-                    "Referer" to referer,
-                    "Accept" to "*/*"
+                    "User-Agent" to capturedUserAgent,
+                    "Referer" to capturedReferer,
+                    "Accept" to capturedAccept
                 )
             }
         )
@@ -495,7 +510,7 @@ class CanliRadyoDinleProvider : MainAPI() {
         // Final fallback: run the station's JavaScript player in WebView and capture
         // the actual stream request instead of guessing an address.
         val audioRequestPattern = Regex(
-            """(?i)(?:\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\?|$)|/stream(?:/|$|[?;])|/listen(?:/|$|[?;])|/radio(?:/|$|[?;])|/audio(?:/|$|[?;])|:\d{2,5}/[^?#]*)"""
+            """(?i)(?:\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\?|$)|/stream(?:/|$|[?;])|/listen(?:/|$|[?;])|/radio(?:/|$|[?;])|/audio(?:/|$|[?;]))"""
         )
         val resolver = WebViewResolver(
             interceptUrl = audioRequestPattern,
