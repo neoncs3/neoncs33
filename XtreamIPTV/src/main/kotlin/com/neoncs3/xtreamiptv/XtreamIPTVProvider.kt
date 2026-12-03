@@ -181,14 +181,8 @@ class XtreamIPTVProvider : MainAPI() {
         }
 
         val keys = when (action) {
-            "get_live_categories", "get_series_categories", "get_vod_categories" ->
-                listOf("categories", "data", "results", "result", "items")
-            "get_live_streams" ->
-                listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
-            "get_vod_streams" ->
-                listOf("streams", "vod_streams", "movies", "data", "results", "result", "items")
-            "get_series" ->
-                listOf("series", "data", "results", "result", "items")
+            "get_live_categories" -> listOf("categories", "data", "results", "result", "items")
+            "get_live_streams" -> listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
             else -> listOf("data", "results", "result", "items")
         }
 
