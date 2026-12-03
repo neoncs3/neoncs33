@@ -308,17 +308,23 @@ class CanliRadyoDinleProvider : MainAPI() {
 
         val siteHost = runCatching { URI(mainUrl).host.orEmpty().lowercase() }.getOrDefault("")
         val isSiteHost = host == siteHost || (siteHost.isNotBlank() && host.endsWith(".$siteHost"))
-        val hostHint = listOf("radio", "radyo", "yayin", "stream", "audio", "listen", "media")
-            .any(host::contains)
-        val pathHint = listOf("/listen", "/stream", "/radio", "/audio", "/live", "/media")
-            .any(path::contains)
-        val queryHint = listOf("mount=", "stream=", "listen=", "audio=", "format=", "type=", "sid=")
-            .any(query::contains)
+        // Structured-data URLs such as schema.org/RadioStation and station
+        // homepages are metadata/pages, never playable audio endpoints.
+        if (host == "schema.org" || host.endsWith(".schema.org")) return false
+        if (isSiteHost) return false
 
-        // Radio providers often expose extensionless Icecast/Shoutcast endpoints on
-        // a dedicated port. The old resolver discarded these unless their hostname
-        // happened to contain "radio" or "stream".
-        return !isSiteHost && (uri.port > 0 || hostHint || pathHint || queryHint)
+        // Accept extensionless Icecast/Shoutcast endpoints only when the URL
+        // itself has a stream-shaped path/query or uses a dedicated stream port.
+        // A hostname containing "radio" alone is not sufficient: e.g. / on
+        // babaradyo.com is a website, not an audio stream.
+        val pathHint = Regex(
+            """(?i)(?:^|/)(?:stream|listen|radio|audio|live|media)(?:/|$|;|\\.)"""
+        ).containsMatchIn(path)
+        val queryHint = listOf("mount=", "stream=", "listen=", "audio=", "format=", "type=", "sid=")
+            .any { query.contains(it) }
+        val dedicatedPort = uri.port > 0 && uri.port !in setOf(80, 443)
+
+        return pathHint || queryHint || dedicatedPort
     }
 
     private fun extractAudioCandidates(raw: String, document: Document, base: String): List<String> {
@@ -506,6 +512,22 @@ class CanliRadyoDinleProvider : MainAPI() {
             emitted++
         }
         if (emitted > 0) return true
+
+        // Public Baba Radyo HLS endpoint listed by a radio directory.
+        // Keep the fallback scoped to this exact station page; never emit its homepage.
+        if (stationPath.endsWith("/baba-radyo-105-6-dinle.html")) {
+            val babaRadyo = "https://babaradyo.turkhosted.com/best/babaradyo.stream/playlist.m3u8"
+            emitRadioLink(
+                babaRadyo,
+                "https://www.babaradyo.com/",
+                mapOf(
+                    "User-Agent" to userAgent,
+                    "Referer" to "https://www.babaradyo.com/"
+                ),
+                callback
+            )
+            return true
+        }
 
         // Public HLS endpoint listed for Radyo D on its broadcaster CDN.
         // This fallback is limited to the matching station page.
