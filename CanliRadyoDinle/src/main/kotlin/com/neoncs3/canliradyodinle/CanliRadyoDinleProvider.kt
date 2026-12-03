@@ -333,7 +333,7 @@ class CanliRadyoDinleProvider : MainAPI() {
         return result
     }
 
-    private fun emitRadioLink(
+    private suspend fun emitRadioLink(
         url: String,
         referer: String,
         requestHeaders: Map<String, String>,
