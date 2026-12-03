@@ -124,7 +124,7 @@ class XtreamIPTVProvider(private val appContext: Context) : MainAPI() {
         action: String?,
         extra: Map<String, String> = emptyMap()
     ): String {
-        val cacheKey = profile.id + "|" + action.orEmpty() + "|" +
+        val cacheKey = profile.id + "|" + profile.server + "|" + profile.username + "|" + profile.password.hashCode() + "|" + action.orEmpty() + "|" +
             extra.toSortedMap().entries.joinToString("&") { "${it.key}=${it.value}" }
         val now = System.currentTimeMillis()
         apiCache[cacheKey]?.takeIf { now - it.savedAt < cacheTtlMs }?.let { return it.body }
