@@ -331,32 +331,49 @@ class CanliRadyoDinleProvider : MainAPI() {
         val normalizedText = normalizePlayerText(raw)
         val found = LinkedHashSet<String>()
 
-        fun addCandidate(value: String) {
+        fun addCandidate(value: String, explicitPlayerField: Boolean = false) {
             val trimmed = value.trim().trimEnd(',', ';', ')', ']', '}', '.')
-            absoluteUrl(trimmed, base)?.takeIf(::isPlayerStreamUrl)?.let(found::add)
+            val absolute = absoluteUrl(trimmed, base) ?: return
+            // URLs explicitly assigned to an audio/player field are stronger evidence
+            // than arbitrary links found in page markup. This supports extensionless
+            // Icecast/Shoutcast mounts on port 80/443 as well.
+            val uri = runCatching { URI(absolute) }.getOrNull() ?: return
+            val host = uri.host.orEmpty().lowercase()
+            val path = uri.path.orEmpty().lowercase()
+            val siteHost = URI(mainUrl).host.orEmpty().lowercase()
+            val isSiteHost = host == siteHost || host.endsWith(".$siteHost")
+            val blockedExtension = path.substringAfterLast('.', "").lowercase() in setOf(
+                "html", "htm", "php", "asp", "aspx", "js", "mjs", "css", "json",
+                "png", "jpg", "jpeg", "webp", "svg", "gif", "ico", "woff", "woff2",
+                "ttf", "map", "xml", "txt"
+            )
+            if (host == "schema.org" || host.endsWith(".schema.org") || blockedExtension) return
+            if (explicitPlayerField && !isSiteHost) found.add(absolute)
+            else absolute.takeIf(::isPlayerStreamUrl)?.let(found::add)
         }
 
         directAudioRegex.findAll(normalizedText).forEach { match -> addCandidate(match.value) }
         genericHttpUrlRegex.findAll(normalizedText).forEach { match -> addCandidate(match.value) }
         playerValueRegex.findAll(normalizedText).forEach { match ->
-            addCandidate(match.groupValues[1])
+            addCandidate(match.groupValues[1], explicitPlayerField = true)
         }
 
         document.select(
             "audio[src], audio source[src], audio[data-src], audio source[data-src], " +
-                "source[src], source[data-src], video[src], video source[src], a[href], " +
+                "source[src], source[data-src], video[src], video source[src], " +
                 "[data-file], [data-stream], [data-audio], [data-url], [data-playlist]"
         ).forEach { node ->
             sequenceOf(
                 node.attr("src"),
                 node.attr("data-src"),
-                node.attr("href"),
                 node.attr("data-file"),
                 node.attr("data-stream"),
                 node.attr("data-audio"),
                 node.attr("data-url"),
                 node.attr("data-playlist")
-            ).filter { it.isNotBlank() }.forEach(::addCandidate)
+            ).filter { it.isNotBlank() }.forEach {
+                addCandidate(it, explicitPlayerField = true)
+            }
         }
 
         return found.toList()
@@ -512,39 +529,6 @@ class CanliRadyoDinleProvider : MainAPI() {
             emitted++
         }
         if (emitted > 0) return true
-
-        // Public Baba Radyo HLS endpoint listed by a radio directory.
-        // Keep the fallback scoped to this exact station page; never emit its homepage.
-        if (stationPath.endsWith("/baba-radyo-105-6-dinle.html")) {
-            val babaRadyo = "https://babaradyo.turkhosted.com/best/babaradyo.stream/playlist.m3u8"
-            emitRadioLink(
-                babaRadyo,
-                "https://www.babaradyo.com/",
-                mapOf(
-                    "User-Agent" to userAgent,
-                    "Referer" to "https://www.babaradyo.com/"
-                ),
-                callback
-            )
-            return true
-        }
-
-        // Public HLS endpoint listed for Radyo D on its broadcaster CDN.
-        // This fallback is limited to the matching station page.
-        val stationPath = runCatching { URI(pageUrl).path.orEmpty().lowercase() }.getOrDefault("")
-        if (stationPath.endsWith("/radyo-d-dinle.html")) {
-            val officialRadyoD = "https://moondigitaledge2.radyotvonline.net/radyod/playlist.m3u8"
-            emitRadioLink(
-                officialRadyoD,
-                "https://www.radyod.com/",
-                mapOf(
-                    "User-Agent" to userAgent,
-                    "Referer" to "https://www.radyod.com/"
-                ),
-                callback
-            )
-            return true
-        }
 
         // Final fallback: run the station's JavaScript player in WebView and capture
         // the actual stream request instead of guessing an address.
