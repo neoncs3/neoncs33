@@ -27,5 +27,5 @@ Not: Bu rapor kaynak kodunun yapısını ve site HTTP erişimini ölçer; gerçe
 
 Kaynak: AutoDdizimagCom/src/main/kotlin/com/neoncs3/AutoDdizimagCom.kt
 
-Ana sayfa yavaş/yanıtsız: ReadTimeout: HTTPSConnectionPool(host='dizimag.best', port=443): Read timed out. (read timeout=20)
+Ana sayfa yavaş/yanıtsız: HTTP 403
 Yedek katalog kontrolü: https://dizimag.best
