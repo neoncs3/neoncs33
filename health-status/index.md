@@ -11,6 +11,7 @@ Bu rapor tools/provider_health.py tarafından otomatik güncellenir.
 | **AutoHdfilmdiziizleCom** | 🟡 | https://www.hdfilmdiziizle.com | https://www.hdfilmdiziizle.com | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **AutoKlubnichkaLive** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **AutoTvdizilerTv** | 🟢 | https://tvdiziler.tv | https://tvdiziler.tv | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
+| **CanliRadyoDinle** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **CineStream** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **DDizi** | 🟡 | https://www.ddizi.tel | https://www.ddizi.tel | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **DiziBoxizle** | 🟢 | https://diziboxizle.com | https://diziboxizle.com | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
@@ -21,7 +22,7 @@ Bu rapor tools/provider_health.py tarafından otomatik güncellenir.
 | **Dramadizilerim** | 🟢 | https://dramadizilerim.com | https://dramadizilerim1.com | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **FilmModu** | 🟢 | https://www.filmmodu.one | https://www.filmmodu.one | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **InatBox** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
-| **JetFilmizle** | 🟢 | https://jetfilmizle.app | https://jetfilmizle.eu | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
+| **JetFilmizle** | 🔴 | https://jetfilmizle.app | https://jetfilmizle.eu | ❌ (404) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **NeonHub** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **NewTVLive** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **SetFilmIzle** | 🟢 | https://www.setfilmizle.ltd | https://www.setfilmizle.ltd | ✅ (200) | 1 / 0 | ✅ | ✅ | ✅ | ✅ |
