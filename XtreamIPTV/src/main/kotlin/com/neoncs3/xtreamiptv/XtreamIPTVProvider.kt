@@ -176,32 +176,56 @@ class XtreamIPTVProvider : MainAPI() {
         return body
     }
 
+    private fun parseApiArray(raw: String, action: String): JSONArray {
+        runCatching { return JSONArray(raw) }
+        val root = runCatching { JSONObject(raw) }.getOrElse {
+            throw ErrorLoadingException("IPTV sunucusu $action için JSON olmayan bir yanıt döndürdü.")
+        }
+
+        val keys = when (action) {
+            "get_live_categories", "get_series_categories", "get_vod_categories" ->
+                listOf("categories", "data", "results", "result", "items")
+            "get_live_streams" ->
+                listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
+            "get_vod_streams" ->
+                listOf("streams", "vod_streams", "movies", "data", "results", "result", "items")
+            "get_series" ->
+                listOf("series", "data", "results", "result", "items")
+            else -> listOf("data", "results", "result", "items")
+        }
+
+        val containers = buildList {
+            add(root)
+            root.optJSONObject("data")?.let(::add)
+            root.optJSONObject("result")?.let(::add)
+        }
+        for (container in containers) {
+            for (key in keys) {
+                container.optJSONArray(key)?.let { return it }
+            }
+        }
+
+        val authInfo = root.optJSONObject("user_info")
+        val auth = authInfo?.opt("auth")?.toString()
+        if (auth == "0" || auth.equals("false", true)) {
+            throw ErrorLoadingException("IPTV kullanıcı adı veya şifresi sunucu tarafından reddedildi.")
+        }
+        val message = root.optString("message").ifBlank {
+            root.optString("error").ifBlank {
+                root.optString("detail")
+            }
+        }
+        throw ErrorLoadingException(
+            message.takeIf { it.isNotBlank() }
+                ?: "IPTV sunucusu $action için liste döndürmedi. Gelen yanıt biçimi desteklenmiyor."
+        )
+    }
+
     private suspend fun apiArray(
         profile: XtreamProfile,
         action: String,
         extra: Map<String, String> = emptyMap()
-    ): JSONArray {
-        val raw = apiText(profile, action, extra)
-        return runCatching { JSONArray(raw) }.getOrElse {
-            val message = runCatching {
-                JSONObject(raw).optString("message").ifBlank {
-                    JSONObject(raw).optString("error")
-                }
-            }.getOrDefault("")
-            val userInfo = runCatching { JSONObject(raw).optJSONObject("user_info") }.getOrNull()
-            val auth = userInfo?.opt("auth")?.toString()
-            if (auth == "0" || auth.equals("false", true)) {
-                throw ErrorLoadingException("IPTV kullanıcı adı veya şifresi sunucu tarafından reddedildi.")
-            }
-            val responseMessage = message.takeIf { it.isNotBlank() }
-                ?: if (raw.trimStart().startsWith("<")) {
-                    "IPTV adresi JSON API yerine web sayfası döndürdü. Sunucu alanına ana Xtream adresini gir."
-                } else {
-                    "IPTV sunucusu $action verisini geçerli JSON olarak göndermedi."
-                }
-            throw ErrorLoadingException(responseMessage)
-        }
-    }
+    ): JSONArray = parseApiArray(apiText(profile, action, extra), action)
 
     private suspend fun apiObject(
         profile: XtreamProfile,
@@ -282,6 +306,19 @@ class XtreamIPTVProvider : MainAPI() {
         }
     }
 
+    private fun diagnosticPage(message: String): HomePageResponse {
+        val shortMessage = message.replace(Regex("\\s+"), " ").take(150)
+        val item = newMovieSearchResponse(
+            "IPTV Hata: $shortMessage",
+            "xtream-error://\${enc(message)}",
+            TvType.Movie
+        )
+        return newHomePageResponse(
+            listOf(HomePageList("Bağlantı Tanısı", listOf(item), false)),
+            false
+        )
+    }
+
     private suspend fun cataloguePage(
         profile: XtreamProfile,
         kind: String,
@@ -305,15 +342,21 @@ class XtreamIPTVProvider : MainAPI() {
             }
         }
 
-        val categories = apiArray(profile, categoryAction)
-        val categoryNames = categoryNameMap(categories)
+        // Category endpoints are optional on some Xtream clones. Still show
+        // the content list if the corresponding category action is unsupported.
+        val categoryNames = try {
+            categoryNameMap(apiArray(profile, categoryAction))
+        } catch (_: ErrorLoadingException) {
+            emptyMap()
+        }
         val streams = apiArray(profile, streamAction)
         val grouped = LinkedHashMap<String, MutableList<JSONObject>>()
 
         for (i in 0 until streams.length()) {
             val item = streams.optJSONObject(i) ?: continue
             val categoryId = jsonText(item, "category_id")
-            val title = categoryNames[categoryId] ?: "Diğer"
+            val title = categoryNames[categoryId]
+                ?: if (categoryNames.isEmpty()) sectionName else "Diğer"
             grouped.getOrPut(title) { mutableListOf() }.add(item)
         }
 
@@ -332,28 +375,36 @@ class XtreamIPTVProvider : MainAPI() {
             if (items.size > offset + pageSize) hasNext = true
         }
 
-        if (homeLists.isEmpty() && streams.length() == 0) {
-            throw ErrorLoadingException("$sectionName listesi boş döndü. Hesabın bu içerik türüne erişimi olmayabilir.")
+        if (homeLists.isEmpty()) {
+            throw ErrorLoadingException(
+                "$sectionName listesi boş veya tanınmayan biçimde döndü (API: $streamAction, kayıt: ${streams.length()})."
+            )
         }
 
         return newHomePageResponse(homeLists, hasNext)
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val profile = profileOrThrow()
-        validateAccount(profile)
-        val kind = when {
-            request.data.endsWith("/catalog/live") -> "live"
-            request.data.endsWith("/catalog/movies") -> "movies"
-            request.data.endsWith("/catalog/series") -> "series"
-            else -> "live"
+        return try {
+            val profile = profileOrThrow()
+            validateAccount(profile)
+            val kind = when {
+                request.data.endsWith("/catalog/live") -> "live"
+                request.data.endsWith("/catalog/movies") -> "movies"
+                request.data.endsWith("/catalog/series") -> "series"
+                else -> "live"
+            }
+            val label = when (kind) {
+                "live" -> "Canlı TV"
+                "movies" -> "Filmler"
+                else -> "Diziler"
+            }
+            cataloguePage(profile, kind, page, label)
+        } catch (error: ErrorLoadingException) {
+            diagnosticPage(error.message ?: "IPTV ana sayfası yüklenemedi.")
+        } catch (error: Exception) {
+            diagnosticPage("Beklenmeyen hata: ${error.javaClass.simpleName}")
         }
-        val label = when (kind) {
-            "live" -> "Canlı TV"
-            "movies" -> "Filmler"
-            else -> "Diziler"
-        }
-        return cataloguePage(profile, kind, page, label)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
@@ -413,6 +464,9 @@ class XtreamIPTVProvider : MainAPI() {
         Regex("""(?:19|20)\d{2}""").find(raw)?.value?.toIntOrNull()
 
     override suspend fun load(url: String): LoadResponse {
+        if (url.startsWith("xtream-error://")) {
+            throw ErrorLoadingException(dec(url.substringAfter("xtream-error://")))
+        }
         val route = parseRoute(url) ?: throw ErrorLoadingException("Xtream içerik adresi geçersiz.")
         val profile = XtreamProfileStore.byId(appContext, route.profileId)
             ?: throw ErrorLoadingException("Bu içeriğin bağlı olduğu IPTV profili silinmiş.")

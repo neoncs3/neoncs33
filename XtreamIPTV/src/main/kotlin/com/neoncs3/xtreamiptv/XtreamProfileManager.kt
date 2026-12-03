@@ -197,38 +197,78 @@ internal object XtreamProfileSettings {
 
 
     private fun testConnection(context: Context, profile: XtreamProfile) {
-        Toast.makeText(context, "IPTV bağlantısı kontrol ediliyor...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Giriş ve IPTV kanal listeleri kontrol ediliyor...", Toast.LENGTH_SHORT).show()
         Thread({
             val result = try {
-                val query = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
-                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
-                val endpoint = profile.server.trimEnd('/') + "/player_api.php?$query"
-                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 10000
-                    readTimeout = 15000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-                    setRequestProperty("Accept", "application/json, text/plain, */*")
-                }
-                try {
-                    val code = connection.responseCode
-                    if (code !in 200..299) throw IllegalStateException("Sunucu HTTP $code yanıtı verdi.")
-                    val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val info = runCatching { JSONObject(body.removePrefix("\uFEFF")).optJSONObject("user_info") }.getOrNull()
-                        ?: throw IllegalStateException("Sunucu Xtream user_info yanıtı vermedi. URL Xtream API adresi olmayabilir.")
-                    val auth = info.opt("auth")?.toString()
-                    if (auth == "0" || auth.equals("false", true)) {
-                        throw IllegalStateException("Kullanıcı adı veya şifre reddedildi.")
+                val credentials = "username=\${URLEncoder.encode(profile.username, "UTF-8")}" +
+                    "&password=\${URLEncoder.encode(profile.password, "UTF-8")}"
+
+                fun request(action: String?): String {
+                    val suffix = if (action.isNullOrBlank()) "" else "&action=\${URLEncoder.encode(action, "UTF-8")}"
+                    val endpoint = profile.server.trimEnd('/') + "/player_api.php?$credentials$suffix"
+                    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 10000
+                        readTimeout = 15000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                        setRequestProperty("Accept", "application/json, text/plain, */*")
                     }
-                    val status = info.optString("status", "").lowercase()
-                    if (status in setOf("disabled", "expired", "banned", "inactive", "blocked")) {
-                        throw IllegalStateException("Hesap durumu: $status.")
+                    try {
+                        val code = connection.responseCode
+                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        if (code !in 200..299) throw IllegalStateException(
+                            if (action.isNullOrBlank()) "Giriş isteği HTTP $code yanıtı verdi."
+                            else "$action isteği HTTP $code yanıtı verdi."
+                        )
+                        body
+                    } finally {
+                        connection.disconnect()
                     }
-                    "Bağlantı başarılı. IPTV hesabı doğrulandı."
-                } finally {
-                    connection.disconnect()
                 }
+
+                val loginBody = request(null).removePrefix("\uFEFF")
+                val login = runCatching { JSONObject(loginBody) }.getOrElse {
+                    throw IllegalStateException("Giriş yanıtı Xtream JSON değil; sunucu adresini kontrol et.")
+                }
+                val info = login.optJSONObject("user_info")
+                    ?: throw IllegalStateException("Sunucu giriş yaptı ancak user_info alanı göndermedi.")
+                val auth = info.opt("auth")?.toString()
+                    ?: throw IllegalStateException("Sunucu auth bilgisi göndermedi; kullanıcı doğrulanamadı.")
+                if (auth == "0" || auth.equals("false", true)) {
+                    throw IllegalStateException("Kullanıcı adı veya şifre sunucu tarafından reddedildi.")
+                }
+                val accountStatus = info.optString("status", "").lowercase()
+                if (accountStatus in setOf("disabled", "expired", "banned", "inactive", "blocked")) {
+                    throw IllegalStateException("IPTV hesabı aktif değil: $accountStatus.")
+                }
+
+                fun countArray(raw: String, action: String): Int {
+                    val root = runCatching { JSONArray(raw) }.getOrNull()
+                    if (root != null) return root.length()
+                    val objectRoot = runCatching { JSONObject(raw) }.getOrNull()
+                        ?: throw IllegalStateException("$action JSON liste döndürmedi.")
+                    val keys = when (action) {
+                        "get_live_categories" -> listOf("categories", "data", "results", "result", "items")
+                        else -> listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
+                    }
+                    for (key in keys) {
+                        objectRoot.optJSONArray(key)?.let { return it.length() }
+                        objectRoot.optJSONObject("data")?.optJSONArray(key)?.let { return it.length() }
+                    }
+                    val msg = objectRoot.optString("message").ifBlank { objectRoot.optString("error") }
+                    throw IllegalStateException(
+                        msg.ifBlank { "$action yanıtında kanal/kategori listesi bulunamadı." }
+                    )
+                }
+
+                val categoriesCount = countArray(request("get_live_categories"), "get_live_categories")
+                val channelsCount = countArray(request("get_live_streams"), "get_live_streams")
+                if (channelsCount == 0) {
+                    throw IllegalStateException("Giriş başarılı; ancak sunucu get_live_streams ile hiç kanal göndermedi.")
+                }
+                "Giriş başarılı. Canlı kategori: $categoriesCount, kanal: $channelsCount. Ana sayfa API'si yanıt veriyor."
             } catch (_: UnknownHostException) {
                 "Sunucu adresi bulunamadı. URL veya DNS hatalı."
             } catch (_: SocketTimeoutException) {
@@ -240,7 +280,7 @@ internal object XtreamProfileSettings {
             } catch (_: IOException) {
                 "Sunucuya ağ bağlantısı kurulamadı."
             } catch (error: Exception) {
-                "Bağlantı testi başarısız: ${error.javaClass.simpleName}."
+                "Bağlantı testi başarısız: \${error.javaClass.simpleName}."
             }
 
             Handler(Looper.getMainLooper()).post {
