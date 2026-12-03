@@ -298,6 +298,14 @@ class CanliRadyoDinleProvider : MainAPI() {
         val host = uri.host.lowercase()
         val path = uri.path.orEmpty().lowercase()
         val query = uri.rawQuery.orEmpty().lowercase()
+
+        // Never treat advertising endpoints as radio streams. WebView can
+        // request Google ad HTML while the station page is loading.
+        if (host == "doubleclick.net" || host.endsWith(".doubleclick.net") ||
+            host == "googleadservices.com" || host.endsWith(".googleadservices.com") ||
+            host == "googlesyndication.com" || host.endsWith(".googlesyndication.com") ||
+            path.startsWith("/pagead/") || path.contains("/ads/")) return false
+
         val extension = path.substringAfterLast('.', "")
         if (extension in setOf(
                 "html", "htm", "php", "asp", "aspx", "js", "mjs", "css", "json",
@@ -320,8 +328,13 @@ class CanliRadyoDinleProvider : MainAPI() {
         val pathHint = Regex(
             """(?i)(?:^|/)(?:stream|listen|radio|audio|live|media)(?:/|$|;|\\.)"""
         ).containsMatchIn(path)
-        val queryHint = listOf("mount=", "stream=", "listen=", "audio=", "format=", "type=", "sid=")
-            .any { query.contains(it) }
+        // Match only audio-specific query values. Generic "format=" or
+        // "type=" also occur on ad/document URLs (for example format=0x0).
+        val queryHint = listOf(
+            "mount=", "stream=", "listen=", "audio=",
+            "type=audio", "format=audio", "format=mp3", "format=aac",
+            "output=mp3", "output=aac"
+        ).any { query.contains(it) }
         val dedicatedPort = uri.port > 0 && uri.port !in setOf(80, 443)
 
         return pathHint || queryHint || dedicatedPort
