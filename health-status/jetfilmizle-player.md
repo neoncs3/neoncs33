@@ -1,12 +1,12 @@
-# 🟢 JetFilmizle oynatıcı kontrolü
+# 🟡 JetFilmizle oynatıcı kontrolü
 
-- Kontrol zamanı (UTC): 2026-12-03T10:48:01+00:00
+- Kontrol zamanı (UTC): 2026-12-03T10:49:12+00:00
 - Oynatıcı: DPlayer Worker / VideoPark
-- Worker API HTTP: 200
-- HLS kontrolü HTTP: 200
-- Kaynak sayısı: 1
+- Worker API HTTP: -
+- HLS kontrolü HTTP: -
+- Kaynak sayısı: 0
 - Altyazı izi: 0
-- Medya sunucusu: dplayer.erikkalinina1994.workers.dev
-- Sonuç: **GREEN** — Worker API ve HLS playlist yanıtı doğrulandı
+- Medya sunucusu: -
+- Sonuç: **YELLOW** — Worker API kontrolü başarısız: ReadTimeout: HTTPSConnectionPool(host='dplayer.erikkalinina1994.workers.dev', port=443): Read timed out. (read timeout=8)
 
 Bu kontrol, bilinen örnek VideoPark/DPlayer uç noktasını ve dönen HLS playlist'ini sınar; tüm film ve dizi kaynaklarının çalıştığını tek başına garanti etmez.
