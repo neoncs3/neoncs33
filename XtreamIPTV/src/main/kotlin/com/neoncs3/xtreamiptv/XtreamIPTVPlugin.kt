@@ -9,7 +9,8 @@ class XtreamIPTVPlugin : Plugin() {
     override fun load(context: Context) {
         super.load(context)
         val appContext = context.applicationContext
-        registerMainAPI(XtreamIPTVProvider(appContext))
+        XtreamProfileStore.initialize(appContext)
+        registerMainAPI(XtreamIPTVProvider())
         openSettings = { settingsContext ->
             XtreamProfileSettings.show(settingsContext)
         }

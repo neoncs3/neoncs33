@@ -26,6 +26,15 @@ internal object XtreamProfileStore {
     private const val PROFILES_KEY = "profiles"
     private const val ACTIVE_KEY = "active_profile"
 
+    @Volatile private var applicationContext: Context? = null
+
+    fun initialize(context: Context) {
+        applicationContext = context.applicationContext
+    }
+
+    fun context(): Context = applicationContext
+        ?: throw IllegalStateException("Xtream IPTV profilleri henüz başlatılmadı.")
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 

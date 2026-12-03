@@ -11,7 +11,9 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
-class XtreamIPTVProvider(private val appContext: Context) : MainAPI() {
+class XtreamIPTVProvider : MainAPI() {
+    private val appContext: Context
+        get() = XtreamProfileStore.context()
     override var mainUrl = "https://xtream.neoncs.invalid"
     override var name = "Xtream IPTV"
     override var lang = "tr"
@@ -69,7 +71,7 @@ class XtreamIPTVProvider(private val appContext: Context) : MainAPI() {
             "ext" to extension,
             "name" to title,
             "poster" to poster.orEmpty()
-        ).joinToString("&") { (key, value) -> "${it.key}=${it.value}" }
+        ).joinToString("&") { (key, value) -> "$key=$value" }
         return "xtream://${profile.id}/$kind/$id?$query"
     }
 
