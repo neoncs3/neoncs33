@@ -2,6 +2,8 @@ package com.neoncs3.xtreamiptv
 
 import android.app.AlertDialog
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.text.InputType
 import android.view.ViewGroup
 import android.widget.EditText
@@ -11,6 +13,14 @@ import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.net.URL
+import java.net.HttpURLConnection
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.net.SocketTimeoutException
+import java.io.IOException
+import javax.net.ssl.SSLException
 import java.util.UUID
 
 internal data class XtreamProfile(
@@ -97,6 +107,19 @@ internal object XtreamProfileStore {
         }
     }
 
+    fun credentialsFromUrl(raw: String): Pair<String?, String?> {
+        return runCatching {
+            val value = raw.trim().let { if (it.contains("://")) it else "http://$it" }
+            val query = URI(value).rawQuery.orEmpty()
+            val values = query.split("&").filter { it.isNotBlank() }.associate { part ->
+                URLDecoder.decode(part.substringBefore("="), "UTF-8") to
+                    URLDecoder.decode(part.substringAfter("=", ""), "UTF-8")
+            }
+            values["username"]?.takeIf { it.isNotBlank() } to
+                values["password"]?.takeIf { it.isNotBlank() }
+        }.getOrDefault(null to null)
+    }
+
     fun normalizeServer(raw: String): String? {
         var value = raw.trim()
         if (value.isBlank()) return null
@@ -116,7 +139,7 @@ internal object XtreamProfileStore {
             ) {
                 null
             } else {
-                URI(scheme, null, uri.host, uri.port, uri.rawPath?.trimEnd('/').orEmpty(), null, null)
+                URI(scheme, null, uri.host, uri.port, uri.path?.trimEnd('/').orEmpty(), null, null)
                     .toString()
                     .trimEnd('/')
             }
@@ -150,7 +173,8 @@ internal object XtreamProfileSettings {
         val options = arrayOf(
             if (XtreamProfileStore.activeId(context) == profile.id) "Aktif profil (seçili)" else "Bu profili aktif et",
             "Profili düzenle",
-            "Profili sil"
+            "Profili sil",
+            "Bağlantıyı test et"
         )
 
         AlertDialog.Builder(context)
@@ -164,10 +188,68 @@ internal object XtreamProfileSettings {
                     }
                     1 -> showEditor(context, profile)
                     2 -> confirmDelete(context, profile)
+                    3 -> testConnection(context, profile)
                 }
             }
             .setNegativeButton("Geri") { _, _ -> show(context) }
             .show()
+    }
+
+
+    private fun testConnection(context: Context, profile: XtreamProfile) {
+        Toast.makeText(context, "IPTV bağlantısı kontrol ediliyor...", Toast.LENGTH_SHORT).show()
+        Thread({
+            val result = try {
+                val query = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
+                val endpoint = profile.server.trimEnd('/') + "/player_api.php?$query"
+                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 15000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    setRequestProperty("Accept", "application/json, text/plain, */*")
+                }
+                try {
+                    val code = connection.responseCode
+                    if (code !in 200..299) throw IllegalStateException("Sunucu HTTP $code yanıtı verdi.")
+                    val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val info = runCatching { JSONObject(body.removePrefix("\uFEFF")).optJSONObject("user_info") }.getOrNull()
+                        ?: throw IllegalStateException("Sunucu Xtream user_info yanıtı vermedi. URL Xtream API adresi olmayabilir.")
+                    val auth = info.opt("auth")?.toString()
+                    if (auth == "0" || auth.equals("false", true)) {
+                        throw IllegalStateException("Kullanıcı adı veya şifre reddedildi.")
+                    }
+                    val status = info.optString("status", "").lowercase()
+                    if (status in setOf("disabled", "expired", "banned", "inactive", "blocked")) {
+                        throw IllegalStateException("Hesap durumu: $status.")
+                    }
+                    "Bağlantı başarılı. IPTV hesabı doğrulandı."
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (_: UnknownHostException) {
+                "Sunucu adresi bulunamadı. URL veya DNS hatalı."
+            } catch (_: SocketTimeoutException) {
+                "Sunucu zamanında yanıt vermedi."
+            } catch (_: SSLException) {
+                "HTTPS sertifika hatası. Sağlayıcının verdiği http/https adresini kontrol et."
+            } catch (error: IllegalStateException) {
+                error.message ?: "IPTV bağlantısı doğrulanamadı."
+            } catch (_: IOException) {
+                "Sunucuya ağ bağlantısı kurulamadı."
+            } catch (error: Exception) {
+                "Bağlantı testi başarısız: ${error.javaClass.simpleName}."
+            }
+
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, result, Toast.LENGTH_LONG).show()
+            }
+        }, "XtreamConnectionTest").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun confirmDelete(context: Context, profile: XtreamProfile) {
@@ -239,9 +321,13 @@ internal object XtreamProfileSettings {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val profileName = nameField.text.toString().trim()
-                val server = XtreamProfileStore.normalizeServer(serverField.text.toString())
+                val rawServer = serverField.text.toString()
+                val embeddedCredentials = XtreamProfileStore.credentialsFromUrl(rawServer)
+                val server = XtreamProfileStore.normalizeServer(rawServer)
                 val username = usernameField.text.toString().trim()
+                    .ifBlank { embeddedCredentials.first.orEmpty() }
                 val password = passwordField.text.toString()
+                    .ifBlank { embeddedCredentials.second.orEmpty() }
 
                 val error = when {
                     profileName.isBlank() -> "Profil adı gir."

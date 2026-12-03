@@ -10,6 +10,10 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
+import java.net.UnknownHostException
+import java.net.SocketTimeoutException
+import java.io.IOException
+import javax.net.ssl.SSLException
 
 class XtreamIPTVProvider : MainAPI() {
     private val appContext: Context
@@ -110,8 +114,7 @@ class XtreamIPTVProvider : MainAPI() {
     private fun apiUrl(profile: XtreamProfile, action: String?, extra: Map<String, String> = emptyMap()): String {
         val params = linkedMapOf(
             "username" to profile.username,
-            "password" to profile.password,
-            "format" to "json"
+            "password" to profile.password
         )
         if (!action.isNullOrBlank()) params["action"] = action
         params.putAll(extra)
@@ -131,7 +134,7 @@ class XtreamIPTVProvider : MainAPI() {
         val now = System.currentTimeMillis()
         apiCache[cacheKey]?.takeIf { now - it.savedAt < cacheTtlMs }?.let { return it.body }
 
-        val response = runCatching {
+        val response = try {
             app.get(
                 apiUrl(profile, action, extra),
                 headers = mapOf(
@@ -141,15 +144,33 @@ class XtreamIPTVProvider : MainAPI() {
                 ),
                 timeout = 25
             )
-        }.getOrElse {
-            throw ErrorLoadingException("IPTV sunucusuna bağlanılamadı. Sunucu adresini ve internet bağlantısını kontrol et.")
+        } catch (error: Exception) {
+            val causes = generateSequence(error as Throwable?) { it.cause }.take(8).toList()
+            val message = when {
+                causes.any { it is UnknownHostException } ->
+                    "IPTV sunucusunun adresi bulunamadı. URL ve DNS ayarını kontrol et."
+                causes.any { it is SocketTimeoutException } ->
+                    "IPTV sunucusu zamanında yanıt vermedi. Sunucu yoğun veya erişim engelli olabilir."
+                causes.any { it is SSLException } ->
+                    "IPTV sunucusunun HTTPS sertifikasıyla bağlantı kurulamadı. Sağlayıcının verdiği http/https adresini kontrol et."
+                causes.any { it is IOException } ->
+                    "IPTV sunucusuna ağ bağlantısı kurulamadı. Sunucu adresini ve internet bağlantısını kontrol et."
+                else ->
+                    "IPTV isteği başarısız oldu (${error.javaClass.simpleName}). Sunucu adresini kontrol et."
+            }
+            throw ErrorLoadingException(message)
         }
 
         if (response.code !in 200..299) {
-            throw ErrorLoadingException("IPTV sunucusu HTTP ${response.code} yanıtı verdi.")
+            val message = when (response.code) {
+                401, 403 -> "IPTV sunucusu erişimi reddetti (HTTP ${response.code}). Hesap, IP izni veya abonelik durumunu kontrol et."
+                404 -> "player_api.php bulunamadı (HTTP 404). Sunucu alanına yalnızca sağlayıcının ana Xtream adresini yaz."
+                else -> "IPTV sunucusu HTTP ${response.code} yanıtı verdi."
+            }
+            throw ErrorLoadingException(message)
         }
 
-        val body = response.text
+        val body = response.text.removePrefix("\uFEFF").trim()
         if (body.isBlank()) throw ErrorLoadingException("IPTV sunucusu boş yanıt döndürdü.")
         apiCache[cacheKey] = CacheItem(now, body)
         return body
@@ -167,10 +188,18 @@ class XtreamIPTVProvider : MainAPI() {
                     JSONObject(raw).optString("error")
                 }
             }.getOrDefault("")
-            throw ErrorLoadingException(
-                message.takeIf { it.isNotBlank() }
-                    ?: "IPTV sunucusu $action verisini geçerli JSON olarak göndermedi."
-            )
+            val userInfo = runCatching { JSONObject(raw).optJSONObject("user_info") }.getOrNull()
+            val auth = userInfo?.opt("auth")?.toString()
+            if (auth == "0" || auth.equals("false", true)) {
+                throw ErrorLoadingException("IPTV kullanıcı adı veya şifresi sunucu tarafından reddedildi.")
+            }
+            val responseMessage = message.takeIf { it.isNotBlank() }
+                ?: if (raw.trimStart().startsWith("<")) {
+                    "IPTV adresi JSON API yerine web sayfası döndürdü. Sunucu alanına ana Xtream adresini gir."
+                } else {
+                    "IPTV sunucusu $action verisini geçerli JSON olarak göndermedi."
+                }
+            throw ErrorLoadingException(responseMessage)
         }
     }
 
@@ -182,6 +211,21 @@ class XtreamIPTVProvider : MainAPI() {
         val raw = apiText(profile, action, extra)
         return runCatching { JSONObject(raw) }
             .getOrElse { throw ErrorLoadingException("IPTV sunucusundan ayrıntı bilgisi okunamadı.") }
+    }
+
+
+    private suspend fun validateAccount(profile: XtreamProfile) {
+        val raw = apiText(profile, null)
+        val info = runCatching { JSONObject(raw).optJSONObject("user_info") }.getOrNull()
+            ?: return
+        val auth = info.opt("auth")?.toString()
+        if (auth == "0" || auth.equals("false", true)) {
+            throw ErrorLoadingException("IPTV kullanıcı adı veya şifresi hatalı ya da hesap devre dışı.")
+        }
+        val status = jsonText(info, "status").lowercase()
+        if (status in setOf("disabled", "expired", "banned", "inactive", "blocked")) {
+            throw ErrorLoadingException("IPTV hesabının durumu: $status. Sağlayıcından abonelik durumunu kontrol etmesini iste.")
+        }
     }
 
     private fun jsonText(item: JSONObject, vararg keys: String): String {
@@ -297,6 +341,7 @@ class XtreamIPTVProvider : MainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val profile = profileOrThrow()
+        validateAccount(profile)
         val kind = when {
             request.data.endsWith("/catalog/live") -> "live"
             request.data.endsWith("/catalog/movies") -> "movies"
@@ -315,6 +360,7 @@ class XtreamIPTVProvider : MainAPI() {
         val q = query.trim()
         if (q.length < 2) return emptyList()
         val profile = profileOrThrow()
+        validateAccount(profile)
         val results = mutableListOf<SearchResponse>()
 
         val actions = listOf(
