@@ -81,24 +81,41 @@ class XtreamIPTVProvider : MainAPI() {
     }
 
     private fun parseRoute(raw: String): Route? {
+        // CloudStream passes this value back as the provider's data URL. Avoid
+        // java.net.URI.host here: custom-scheme authorities are not consistently
+        // exposed as hosts on Android for UUID-like profile IDs.
         return runCatching {
-            val uri = URI(raw)
-            if (!uri.scheme.equals("xtream", true)) return null
-            val profileId = uri.host ?: return null
-            val parts = uri.path.orEmpty().trim('/').split('/')
-            if (parts.size < 2) return null
+            val value = raw.trim().substringBefore("#")
+            val prefix = "xtream://"
+            if (!value.startsWith(prefix, ignoreCase = true)) return null
+
+            val payload = value.substring(prefix.length)
+            val pathAndQuery = payload.substringAfter('/', missingDelimiterValue = "")
+            if (pathAndQuery.isBlank()) return null
+
+            val profileId = payload.substringBefore('/')
+            if (profileId.isBlank() || !profileId.matches(Regex("[A-Za-z0-9_-]{1,80}"))) return null
+
+            val path = pathAndQuery.substringBefore('?').trim('/')
+            val parts = path.split('/').filter { it.isNotBlank() }
+            if (parts.size != 2) return null
+
             val kind = parts[0]
             val id = parts[1]
-            if (kind != "live") return null
-            if (!id.matches(Regex("[A-Za-z0-9_-]+"))) return null
-            val query = queryMap(uri)
+            if (kind != "live" || !id.matches(Regex("[A-Za-z0-9_-]+"))) return null
+
+            val queryString = pathAndQuery.substringAfter('?', missingDelimiterValue = "")
+            val query = queryString.split('&')
+                .filter { it.isNotBlank() }
+                .associate { part ->
+                    dec(part.substringBefore('=')) to dec(part.substringAfter('=', ""))
+                }
+
             Route(
                 profileId = profileId,
                 kind = kind,
                 id = id,
-                extension = query["ext"].orEmpty().ifBlank {
-                    if (kind == "live") "ts" else "mp4"
-                },
+                extension = query["ext"].orEmpty().ifBlank { "ts" },
                 title = query["name"].orEmpty().ifBlank { "IPTV" },
                 poster = query["poster"].orEmpty(),
                 directSource = query["direct"].orEmpty()
