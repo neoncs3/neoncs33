@@ -214,7 +214,7 @@ internal object XtreamProfileSettings {
                         setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
                         setRequestProperty("Accept", "application/json, text/plain, */*")
                     }
-                    try {
+                    return try {
                         val code = connection.responseCode
                         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                         val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
