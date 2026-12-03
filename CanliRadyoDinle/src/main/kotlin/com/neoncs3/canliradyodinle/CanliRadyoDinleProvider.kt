@@ -1,0 +1,440 @@
+package com.neoncs3.canliradyodinle
+
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.WebViewResolver
+import com.lagradost.cloudstream3.utils.*
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import java.net.URI
+import java.net.URLEncoder
+
+class CanliRadyoDinleProvider : MainAPI() {
+    override var mainUrl = "https://www.canliradyodinle.fm"
+    override var name = "Canlı Radyo Dinle"
+    override var lang = "tr"
+    override val hasMainPage = true
+    override val hasQuickSearch = true
+    override val hasDownloadSupport = false
+    override val instantLinkLoading = true
+    override val supportedTypes = setOf(TvType.Live)
+
+    private val userAgent =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+    private fun headers(referer: String = "$mainUrl/") = mapOf(
+        "User-Agent" to userAgent,
+        "Referer" to referer,
+        "Accept" to "text/html,application/xhtml+xml,application/json,*/*;q=0.8",
+        "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
+    )
+
+    override val mainPage = mainPageOf(
+        mainUrl to "Öne Çıkan Radyolar",
+        "$mainUrl/radyolar/turkce-pop-radyolari" to "Türkçe Pop",
+        "$mainUrl/radyolar/turkce-slow-radyolari" to "Türkçe Slow",
+        "$mainUrl/radyolar/arabesk-radyolari" to "Arabesk",
+        "$mainUrl/radyolar/turk-halk-muzigi-radyolari" to "Türk Halk Müziği",
+        "$mainUrl/radyolar/turk-sanat-muzigi-radyolari" to "Türk Sanat Müziği",
+        "$mainUrl/radyolar/islami-radyolar" to "İslami",
+        "$mainUrl/radyolar/haber-spor-radyolari" to "Haber & Spor",
+        "$mainUrl/radyolar/rap-rock-radyolari" to "Rap & Rock",
+        "$mainUrl/radyolar/yabanci-muzik-radyolari" to "Yabancı",
+        "$mainUrl/radyolar/web-radyolari" to "Sanal / Web",
+        "$mainUrl/radyolar/klasik-muzik-radyolari" to "Klasik",
+        "$mainUrl/radyolar/medya/fenomen-radyolari" to "Fenomen",
+        "$mainUrl/radyolar/medya/karnaval-radyolari" to "Karnaval",
+        "$mainUrl/radyolar/medya/number-one-radyolari" to "Number One",
+        "$mainUrl/radyolar/medya/pal-media-radyolari" to "Pal Grup",
+        "$mainUrl/radyolar/medya/power-radyolari" to "Power App",
+        "$mainUrl/radyolar/medya/radyo-7" to "Radyo 7",
+        "$mainUrl/radyolar/medya/radyo-home-radyolari" to "Radyo Home",
+        "$mainUrl/etiket/show-viva" to "Show & Viva",
+        "$mainUrl/etiket/nostaljik-muzik-radyolari" to "Nostalji",
+        "$mainUrl/etiket/karadeniz-muzik-radyolari" to "Karadeniz",
+        "$mainUrl/etiket/ankara-oyun-havalari" to "Ankara Havaları",
+        "$mainUrl/radyolar/kampus-radyolari" to "Kampüs",
+        "$mainUrl/etiket/k-pop" to "K-Pop",
+        "$mainUrl/etiket/akustik" to "Akustik",
+        "$mainUrl/etiket/caz-muzik-radyolari" to "Caz",
+        "$mainUrl/etiket/kktc" to "KKTC"
+    )
+
+    private val pageCache = HashMap<String, MutableMap<Int, String>>()
+
+    private fun absoluteUrl(raw: String?, base: String): String? {
+        val value = raw.orEmpty().trim()
+            .replace("\\/", "/")
+            .replace("&amp;", "&")
+        if (value.isBlank() || value.startsWith("javascript:", true) ||
+            value.startsWith("data:", true) || value == "#"
+        ) return null
+
+        return runCatching {
+            val uri = URI(base).resolve(value)
+            if ((uri.scheme == "http" || uri.scheme == "https") && !uri.host.isNullOrBlank()) {
+                uri.toString()
+            } else null
+        }.getOrNull()
+    }
+
+    private fun cleanTitle(raw: String): String {
+        return raw.replace(Regex("""\\s+"""), " ")
+            .replace(Regex("""(?i)\\s*(?:canlı\\s+)?radyo\\s+dinle\\s*$"""), "")
+            .replace(Regex("""(?i)\\s+dinle\\s*$"""), "")
+            .trim()
+    }
+
+    private fun Element.imageCandidate(base: String): String? {
+        val image = if (tagName().equals("img", true)) this else selectFirst("img")
+        val raw = sequenceOf(
+            image?.attr("data-src"),
+            image?.attr("data-lazy-src"),
+            image?.attr("data-original"),
+            image?.attr("data-image"),
+            image?.attr("src"),
+            image?.attr("srcset")?.substringBefore(",")?.substringBefore(" ")
+        ).firstOrNull { !it.isNullOrBlank() }.orEmpty()
+        return absoluteUrl(raw, base)
+            ?.takeIf { url ->
+                val path = runCatching { URI(url).path.orEmpty().lowercase() }.getOrDefault("")
+                !path.endsWith(".svg") &&
+                    !Regex("""(?i)(placeholder|no-image|blank|transparent|pixel|avatar|favicon)""")
+                        .containsMatchIn(path)
+            }
+    }
+
+    private fun stationItems(document: Document, base: String): List<LiveSearchResponse> {
+        val results = LinkedHashMap<String, LiveSearchResponse>()
+
+        document.select("a[href]").forEach { link ->
+            val url = absoluteUrl(link.attr("href"), base) ?: return@forEach
+            val path = runCatching { URI(url).path.orEmpty().lowercase() }.getOrDefault("")
+            if (!path.endsWith(".html") || !path.contains("dinle")) return@forEach
+
+            val image = link.imageCandidate(base)
+                ?: link.parent()?.imageCandidate(base)
+            val rawTitle = sequenceOf(
+                link.attr("title"),
+                link.selectFirst("h1, h2, h3, h4")?.text(),
+                link.selectFirst("img")?.attr("alt"),
+                link.text()
+            ).firstOrNull { !it.isNullOrBlank() }.orEmpty()
+            val title = cleanTitle(rawTitle).ifBlank {
+                path.substringAfterLast("/")
+                    .removeSuffix(".html")
+                    .removeSuffix("-dinle")
+                    .replace('-', ' ')
+                    .replaceFirstChar { it.uppercase() }
+            }
+            if (title.length < 2 || title.equals("dinle", true)) return@forEach
+
+            results.putIfAbsent(
+                url.substringBefore("#"),
+                newLiveSearchResponse(title, url, TvType.Live) {
+                    posterUrl = image
+                }
+            )
+        }
+
+        return results.values.toList()
+    }
+
+    private fun nextPageUrl(document: Document, currentUrl: String): String? {
+        val explicit = document.select(
+            "a[rel=next], a.next, .pagination a.next, .nav-links a.next, a.page-numbers.next"
+        ).firstOrNull()
+        val fallback = explicit ?: document.select("a[href]").firstOrNull { link ->
+            val label = (link.text() + " " + link.attr("aria-label") + " " +
+                link.className()).lowercase()
+            label.contains("sonraki") || label.contains("next") ||
+                label.trim() == "›" || label.trim() == "»"
+        }
+        val target = fallback?.let { absoluteUrl(it.attr("href"), currentUrl) } ?: return null
+        return target.takeIf { it != currentUrl && it.startsWith(mainUrl, true) }
+    }
+
+    private suspend fun documentAt(url: String, referer: String = "$mainUrl/"): Document? {
+        return runCatching {
+            app.get(url, headers = headers(referer), timeout = 20).document
+        }.getOrNull()
+    }
+
+    private suspend fun pageUrlFor(base: String, page: Int): String {
+        if (page <= 1) return base
+        var current = base
+        for (number in 2..page) {
+            val cached = pageCache[base]?.get(number)
+            if (cached != null) {
+                current = cached
+                continue
+            }
+            val document = documentAt(current) ?: return ""
+            val next = nextPageUrl(document, current) ?: return ""
+            pageCache.getOrPut(base) { HashMap() }[number] = next
+            current = next
+        }
+        return current
+    }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val base = request.data.ifBlank { mainUrl }
+        val requestedUrl = pageUrlFor(base, page)
+        if (requestedUrl.isBlank()) {
+            return newHomePageResponse(
+                listOf(HomePageList(request.name, emptyList(), false)),
+                false
+            )
+        }
+
+        val document = documentAt(requestedUrl)
+            ?: return newHomePageResponse(
+                listOf(HomePageList(request.name, emptyList(), false)),
+                false
+            )
+
+        val stations = stationItems(document, requestedUrl)
+        val next = nextPageUrl(document, requestedUrl)
+        if (next != null) {
+            pageCache.getOrPut(base) { HashMap() }[page + 1] = next
+        }
+
+        return newHomePageResponse(
+            listOf(HomePageList(request.name, stations, false)),
+            next != null
+        )
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val q = query.trim()
+        if (q.length < 2) return emptyList()
+        val encoded = URLEncoder.encode(q, "UTF-8")
+        val searchUrls = listOf(
+            "$mainUrl/?s=$encoded",
+            "$mainUrl/?search=$encoded",
+            "$mainUrl/?q=$encoded",
+            "$mainUrl/ara/$encoded/"
+        )
+
+        for (url in searchUrls) {
+            val document = documentAt(url) ?: continue
+            val matches = stationItems(document, url)
+                .filter { it.name.contains(q, ignoreCase = true) }
+            if (matches.isNotEmpty()) return matches
+        }
+
+        val home = documentAt(mainUrl) ?: return emptyList()
+        return stationItems(home, mainUrl)
+            .filter { it.name.contains(q, ignoreCase = true) }
+    }
+
+    override suspend fun load(url: String): LoadResponse {
+        val document = documentAt(url) ?: throw ErrorLoadingException("Radyo sayfası açılamadı.")
+        val title = sequenceOf(
+            document.selectFirst("h1")?.text(),
+            document.selectFirst("meta[property=og:title]")?.attr("content"),
+            document.title()
+        ).firstOrNull { !it.isNullOrBlank() }
+            ?.let { cleanTitle(it) }
+            ?.ifBlank { "Canlı Radyo" }
+            ?: "Canlı Radyo"
+
+        val poster = sequenceOf(
+            document.selectFirst("meta[property=og:image]")?.attr("content"),
+            document.selectFirst("meta[name=twitter:image]")?.attr("content"),
+            document.selectFirst("h1")?.parent()?.imageCandidate(url),
+            document.selectFirst("main img")?.imageCandidate(url),
+            document.selectFirst("article img")?.imageCandidate(url)
+        ).firstNotNullOfOrNull { absoluteUrl(it, url) }
+
+        return newLiveStreamLoadResponse(title, url, url) {
+            posterUrl = poster
+        }
+    }
+
+    private val directAudioRegex = Regex(
+        """(?i)(?:https?:)?//[^\\s"'<>\\]+?\\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\\?[^\\s"'<>\\]*)?"""
+    )
+
+    private val playerValueRegex = Regex(
+        """(?is)["']?(?:file|stream|streamurl|stream_url|audio|audiosrc|audio_url|source|src|url|radio_url|playlist|listen_url)["']?\\s*[:=]\\s*["']([^"'\\s]+)["']"""
+    )
+
+    private fun isAudioUrl(raw: String): Boolean {
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return false
+        if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) return false
+        val path = uri.path.orEmpty().lowercase()
+        val query = uri.rawQuery.orEmpty().lowercase()
+        val audioExtension = listOf(
+            ".m3u8", ".mp3", ".aac", ".aacp", ".ogg", ".oga",
+            ".opus", ".pls", ".m3u", ".asx", ".wma", ".wav"
+        ).any { path.endsWith(it) }
+        val streamPath = path.contains("/stream") || path.contains("/listen") ||
+            path.endsWith("/;") || path == "/;"
+        val streamQuery = listOf("mount=", "stream=", "listen=", "type=audio", "format=audio")
+            .any { query.contains(it) }
+        return audioExtension || streamPath || streamQuery
+    }
+
+    private fun extractAudioCandidates(raw: String, document: Document, base: String): List<String> {
+        val normalizedText = raw
+            .replace("\\/", "/")
+            .replace("\\u0026", "&")
+            .replace("&amp;", "&")
+            .replace("&#x2F;", "/")
+        val found = LinkedHashSet<String>()
+
+        directAudioRegex.findAll(normalizedText).forEach { match ->
+            absoluteUrl(match.value, base)?.takeIf(::isAudioUrl)?.let(found::add)
+        }
+        playerValueRegex.findAll(normalizedText).forEach { match ->
+            absoluteUrl(match.groupValues[1], base)?.takeIf(::isAudioUrl)?.let(found::add)
+        }
+
+        document.select(
+            "audio[src], audio source[src], audio[data-src], audio source[data-src], " +
+                "source[src], source[data-src], a[href]"
+        ).forEach { node ->
+            val rawUrl = sequenceOf(
+                node.attr("src"),
+                node.attr("data-src"),
+                node.attr("href")
+            ).firstOrNull { it.isNotBlank() }.orEmpty()
+            absoluteUrl(rawUrl, base)?.takeIf(::isAudioUrl)?.let(found::add)
+        }
+
+        return found.toList()
+    }
+
+    private fun capturedHeaders(request: okhttp3.Request): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        request.headers.names().forEach { key ->
+            request.header(key)?.takeIf { it.isNotBlank() }?.let { result[key] = it }
+        }
+        return result
+    }
+
+    private fun emitRadioLink(
+        url: String,
+        referer: String,
+        requestHeaders: Map<String, String>,
+        callback: (ExtractorLink) -> Unit
+    ) {
+        val isHls = url.substringBefore("?").substringBefore("#")
+            .endsWith(".m3u8", true)
+        val type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+        val host = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
+
+        callback(
+            newExtractorLink(
+                source = name,
+                name = if (isHls) "Canlı Yayın (HLS)" else "Canlı Yayın • $host",
+                url = url,
+                type = type
+            ) {
+                this.referer = referer
+                this.quality = Qualities.Unknown.value
+                this.headers = requestHeaders + mapOf(
+                    "User-Agent" to userAgent,
+                    "Referer" to referer,
+                    "Accept" to "*/*"
+                )
+            }
+        )
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val pageUrl = absoluteUrl(data, mainUrl) ?: return false
+        val response = runCatching {
+            app.get(pageUrl, headers = headers("$mainUrl/"), timeout = 20)
+        }.getOrNull() ?: return false
+        val document = response.document
+        val directCandidates = LinkedHashSet<String>()
+        directCandidates.addAll(extractAudioCandidates(response.text, document, pageUrl))
+
+        // Player settings are sometimes stored in a separate JavaScript file.
+        val scripts = document.select("script[src]")
+            .mapNotNull { absoluteUrl(it.attr("src"), pageUrl) }
+            .filter {
+                Regex("""(?i)(player|radio|audio|stream|listen|media)""")
+                    .containsMatchIn(it)
+            }
+            .distinct()
+            .take(6)
+
+        for (scriptUrl in scripts) {
+            val scriptText = runCatching {
+                app.get(scriptUrl, headers = headers(pageUrl), timeout = 10).text
+            }.getOrNull().orEmpty()
+            directCandidates.addAll(extractAudioCandidates(scriptText, Document.createShell(scriptUrl), scriptUrl))
+        }
+
+        // If a player iframe contains the stream configuration, inspect only a few frames.
+        val frames = document.select("iframe[src], iframe[data-src]")
+            .mapNotNull { node ->
+                absoluteUrl(node.attr("src").ifBlank { node.attr("data-src") }, pageUrl)
+            }
+            .filter { it.startsWith("http", true) && !it.startsWith(mainUrl, true) }
+            .distinct()
+            .take(4)
+
+        for (frameUrl in frames) {
+            val frameResponse = runCatching {
+                app.get(frameUrl, headers = headers(pageUrl), timeout = 12)
+            }.getOrNull() ?: continue
+            directCandidates.addAll(extractAudioCandidates(frameResponse.text, frameResponse.document, frameUrl))
+        }
+
+        var emitted = 0
+        directCandidates.take(6).forEach { streamUrl ->
+            emitRadioLink(streamUrl, pageUrl, headers(pageUrl), callback)
+            emitted++
+        }
+        if (emitted > 0) return true
+
+        // Final fallback: let the station page run its JavaScript player in a real WebView
+        // and capture the actual audio/HLS request rather than guessing a stream address.
+        val audioRequestPattern = Regex(
+            """(?i)(?:\\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\\?|$)|/stream(?:/|$|[?;])|/listen(?:/|$|[?;])|/radio(?:/|$|[?;]))"""
+        )
+        val resolver = WebViewResolver(
+            interceptUrl = audioRequestPattern,
+            additionalUrls = listOf(
+                Regex("""(?i)(?:\\.m3u8|\\.mp3|\\.aacp?|\\.ogg|/stream|/listen|/radio)""")
+            ),
+            userAgent = userAgent,
+            useOkhttp = false,
+            timeout = 28_000L
+        )
+
+        val captured = runCatching {
+            resolver.resolveUsingWebView(
+                url = pageUrl,
+                referer = "$mainUrl/",
+                headers = headers("$mainUrl/")
+            )
+        }.getOrNull()
+
+        val requests = buildList {
+            captured?.first?.let { add(it) }
+            captured?.second?.let { addAll(it) }
+        }.distinctBy { it.url.toString() }
+
+        val capturedStreams = requests.mapNotNull { request ->
+            val streamUrl = request.url.toString()
+            if (isAudioUrl(streamUrl)) streamUrl to capturedHeaders(request) else null
+        }.distinctBy { it.first }.take(6)
+
+        capturedStreams.forEach { (streamUrl, requestHeaders) ->
+            emitRadioLink(streamUrl, pageUrl, requestHeaders, callback)
+            emitted++
+        }
+
+        return emitted > 0
+    }
+}
