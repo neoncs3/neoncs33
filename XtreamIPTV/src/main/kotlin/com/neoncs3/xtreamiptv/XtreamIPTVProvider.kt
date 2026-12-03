@@ -373,7 +373,7 @@ class XtreamIPTVProvider : MainAPI() {
 
         return when (route.kind) {
             "live" -> newLiveStreamLoadResponse(route.title, url, url) {
-                posterUrl = route.poster.ifBlank { null }
+                posterUrl = route.poster.takeIf { it.isNotBlank() }
             }
 
             "movie" -> {
@@ -386,8 +386,8 @@ class XtreamIPTVProvider : MainAPI() {
                     ?: route.poster
 
                 newMovieLoadResponse(title, url, TvType.Movie, url) {
-                    posterUrl = poster.ifBlank { null }
-                    plot = jsonText(info, "plot", "description").ifBlank { null }
+                    posterUrl = poster.takeIf { it.isNotBlank() }
+                    plot = jsonText(info, "plot", "description").takeIf { it.isNotBlank() }
                     year = yearFrom(jsonText(info, "releasedate", "releaseDate"))
                 }
             }
@@ -416,8 +416,8 @@ class XtreamIPTVProvider : MainAPI() {
                 }
 
                 newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
-                    posterUrl = poster.ifBlank { null }
-                    plot = jsonText(info, "plot", "description").ifBlank { null }
+                    posterUrl = poster.takeIf { it.isNotBlank() }
+                    plot = jsonText(info, "plot", "description").takeIf { it.isNotBlank() }
                     year = yearFrom(jsonText(info, "releaseDate", "release_date"))
                 }
             }
