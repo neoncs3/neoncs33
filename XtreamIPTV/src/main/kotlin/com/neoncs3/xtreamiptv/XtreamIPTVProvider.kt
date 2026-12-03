@@ -464,7 +464,7 @@ class XtreamIPTVProvider : MainAPI() {
                 ExtractorLinkType.VIDEO
             }
             val linkName = if (route.kind == "live") {
-                "\${route.title} (\${streamExtension.uppercase()})"
+                "${route.title} (${streamExtension.uppercase()})"
             } else {
                 route.title
             }
