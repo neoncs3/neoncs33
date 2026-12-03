@@ -200,11 +200,11 @@ internal object XtreamProfileSettings {
         Toast.makeText(context, "Giriş ve IPTV kanal listeleri kontrol ediliyor...", Toast.LENGTH_SHORT).show()
         Thread({
             val result = try {
-                val credentials = "username=\${URLEncoder.encode(profile.username, "UTF-8")}" +
-                    "&password=\${URLEncoder.encode(profile.password, "UTF-8")}"
+                val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
 
                 fun request(action: String?): String {
-                    val suffix = if (action.isNullOrBlank()) "" else "&action=\${URLEncoder.encode(action, "UTF-8")}"
+                    val suffix = if (action.isNullOrBlank()) "" else "&action=${URLEncoder.encode(action, "UTF-8")}"
                     val endpoint = profile.server.trimEnd('/') + "/player_api.php?$credentials$suffix"
                     val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                         requestMethod = "GET"
@@ -280,7 +280,7 @@ internal object XtreamProfileSettings {
             } catch (_: IOException) {
                 "Sunucuya ağ bağlantısı kurulamadı."
             } catch (error: Exception) {
-                "Bağlantı testi başarısız: \${error.javaClass.simpleName}."
+                "Bağlantı testi başarısız: ${error.javaClass.simpleName}."
             }
 
             Handler(Looper.getMainLooper()).post {

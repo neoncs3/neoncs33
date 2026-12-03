@@ -310,7 +310,7 @@ class XtreamIPTVProvider : MainAPI() {
         val shortMessage = message.replace(Regex("\\s+"), " ").take(150)
         val item = newMovieSearchResponse(
             "IPTV Hata: $shortMessage",
-            "xtream-error://\${enc(message)}",
+            "xtream-error://${enc(message)}",
             TvType.Movie
         )
         return newHomePageResponse(
