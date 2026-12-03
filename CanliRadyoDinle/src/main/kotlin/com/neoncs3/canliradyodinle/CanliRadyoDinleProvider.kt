@@ -257,7 +257,7 @@ class CanliRadyoDinleProvider : MainAPI() {
     )
 
     private val playerValueRegex = Regex(
-        """(?is)["']?(?:file|stream|streamurl|stream_url|audio|audiosrc|audio_url|source|src|url|radio_url|playlist|listen_url)["']?\s*[:=]\s*["']([^"'\s]+)["']"""
+        """(?is)["']?(?:file|stream|streamurl|stream_url|audio|audiosrc|audio_url|radio_url|playlist|listen_url)["']?\s*[:=]\s*["']([^"'\s]+)["']"""
     )
 
     private val genericHttpUrlRegex = Regex("""(?i)(?:https?:)?//[^\s"'<>\\]+""")
