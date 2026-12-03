@@ -38,6 +38,7 @@ class XtreamIPTVProvider : MainAPI() {
 
     private data class CacheItem(val savedAt: Long, val body: String)
     private val apiCache = ConcurrentHashMap<String, CacheItem>()
+    private val routeCache = ConcurrentHashMap<String, Route>()
     private val cacheTtlMs = 60_000L
     private val pageSize = 60
 
@@ -63,46 +64,41 @@ class XtreamIPTVProvider : MainAPI() {
                 dec(part.substringBefore("=")) to dec(part.substringAfter("=", ""))
             }
 
-    private fun routeUrl(
+    // CloudStream-facing URL follows KayraLive's proven pattern: a normal
+    // HTTP stream-shaped URL. The private route payload is carried separately
+    // as Base64 in LoadResponse.data, not in a custom URI scheme.
+    private fun routeLookupUrl(
         profile: XtreamProfile,
-        kind: String,
         id: String,
-        extension: String,
-        title: String,
-        poster: String?,
-        directSource: String?
+        extension: String
     ): String {
-        // Follow KayraLive's proven routing pattern: keep channel metadata in a
-        // URL-safe Base64 payload instead of relying on custom URI authority,
-        // query parsing, or special characters in channel names and stream URLs.
+        val user = Uri.encode(profile.username)
+        val password = Uri.encode(profile.password)
+        return profile.server.trimEnd('/') + "/live/" + user + "/" +
+            password + "/" + id + "." + extension
+    }
+
+    private fun encodeRoute(route: Route): String {
         val payload = JSONObject()
-            .put("profileId", profile.id)
-            .put("kind", kind)
-            .put("id", id)
-            .put("extension", extension)
-            .put("title", title)
-            .put("poster", poster.orEmpty())
-            .put("directSource", directSource.orEmpty())
+            .put("profileId", route.profileId)
+            .put("kind", route.kind)
+            .put("id", route.id)
+            .put("extension", route.extension)
+            .put("title", route.title)
+            .put("poster", route.poster)
+            .put("directSource", route.directSource)
             .toString()
-        val encoded = Base64.encodeToString(
+        return Base64.encodeToString(
             payload.toByteArray(Charsets.UTF_8),
             Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
-        return "neonxtream://channel/$encoded"
     }
 
-    private fun parseRoute(raw: String): Route? {
-        // Same stable channel-token concept as KayraLive: custom scheme + a
-        // single Base64 URL-safe path segment. No URI.host/rawQuery dependency.
-        val prefix = "neonxtream://channel/"
-        if (!raw.startsWith(prefix, ignoreCase = true)) return null
-        val encoded = raw.substring(prefix.length).substringBefore('#').trim()
-        if (encoded.isBlank() || encoded.contains('/')) return null
-
+    private fun parseRoute(data: String): Route? {
         return runCatching {
             val decoded = String(
                 Base64.decode(
-                    encoded,
+                    data.trim(),
                     Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
                 ),
                 Charsets.UTF_8
@@ -111,8 +107,7 @@ class XtreamIPTVProvider : MainAPI() {
             val profileId = json.optString("profileId").trim()
             val kind = json.optString("kind").trim()
             val id = json.optString("id").trim()
-            val extension = json.optString("extension").trim().lowercase()
-                .ifBlank { "ts" }
+            val extension = json.optString("extension").trim().lowercase().ifBlank { "ts" }
             if (profileId.isBlank() ||
                 !profileId.matches(Regex("[A-Za-z0-9_-]{1,80}")) ||
                 kind != "live" ||
@@ -376,9 +371,19 @@ class XtreamIPTVProvider : MainAPI() {
             .takeIf { it.matches(Regex("[A-Za-z0-9]+")) } ?: "ts"
         val directSource = jsonText(item, "direct_source", "directSource")
             .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
-        val route = routeUrl(profile, "live", id, extension, title, poster, directSource)
+        val route = Route(
+            profileId = profile.id,
+            kind = "live",
+            id = id,
+            extension = extension,
+            title = title,
+            poster = poster.orEmpty(),
+            directSource = directSource.orEmpty()
+        )
+        val lookupUrl = routeLookupUrl(profile, id, extension)
+        routeCache[lookupUrl] = route
 
-        return newLiveSearchResponse(title, route, TvType.Live) {
+        return newLiveSearchResponse(title, lookupUrl, TvType.Live) {
             posterUrl = poster
         }
     }
@@ -470,12 +475,16 @@ class XtreamIPTVProvider : MainAPI() {
         if (url.startsWith("xtream-error://")) {
             throw ErrorLoadingException(dec(url.substringAfter("xtream-error://")))
         }
-        val route = parseRoute(url)
-            ?: throw ErrorLoadingException("Xtream canlı kanal adresi geçersiz.")
+        val route = routeCache[url]
+            ?: throw ErrorLoadingException(
+                "Kanal bağlantısı bulunamadı. Canlı TV listesini yenileyip kanalı tekrar aç."
+            )
         XtreamProfileStore.byId(appContext, route.profileId)
             ?: throw ErrorLoadingException("Bu kanalın bağlı olduğu IPTV profili silinmiş.")
 
-        return newLiveStreamLoadResponse(route.title, url, url) {
+        // As in KayraLive, the search item uses a normal stream URL and the
+        // private playback payload is carried in LoadResponse.data.
+        return newLiveStreamLoadResponse(route.title, url, encodeRoute(route)) {
             posterUrl = route.poster.takeIf { it.isNotBlank() }
         }
     }
