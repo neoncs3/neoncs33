@@ -229,7 +229,17 @@ class CanliRadyoDinleProvider : MainAPI() {
     }
 
     override suspend fun load(url: String): LoadResponse {
-        val document = documentAt(url) ?: throw ErrorLoadingException("Radyo sayfası açılamadı.")
+        val absolute = absoluteUrl(url, mainUrl)
+            ?: throw ErrorLoadingException("Radyo adresi geçersiz.")
+        if (isPlayerStreamUrl(absolute)) {
+            val hostTitle = runCatching { URI(absolute).host.orEmpty() }
+                .getOrDefault("Canlı Radyo")
+                .removePrefix("www.")
+            val directTitle = "Canlı Radyo • $hostTitle"
+            return newLiveStreamLoadResponse(directTitle, absolute, absolute)
+        }
+
+        val document = documentAt(absolute) ?: throw ErrorLoadingException("Radyo sayfası açılamadı.")
         val title = sequenceOf(
             document.selectFirst("h1")?.text(),
             document.selectFirst("meta[property=og:title]")?.attr("content"),
@@ -301,20 +311,24 @@ class CanliRadyoDinleProvider : MainAPI() {
         return audioExtension || queryAudioExtension || streamPath || streamQuery
     }
 
+    private fun isBlockedAdUrl(uri: URI): Boolean {
+        val host = uri.host.orEmpty().lowercase()
+        val path = uri.path.orEmpty().lowercase()
+        return host == "doubleclick.net" || host.endsWith(".doubleclick.net") ||
+            host == "googleadservices.com" || host.endsWith(".googleadservices.com") ||
+            host == "googlesyndication.com" || host.endsWith(".googlesyndication.com") ||
+            host == "adtrafficquality.google" || host.endsWith(".adtrafficquality.google") ||
+            path.startsWith("/pagead/") || path.contains("/ads/")
+    }
+
     private fun isPlayerStreamUrl(raw: String): Boolean {
-        if (isAudioUrl(raw)) return true
         val uri = runCatching { URI(raw) }.getOrNull() ?: return false
         if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) return false
+        if (isBlockedAdUrl(uri)) return false
+        if (isAudioUrl(raw)) return true
         val host = uri.host.lowercase()
         val path = uri.path.orEmpty().lowercase()
         val query = uri.rawQuery.orEmpty().lowercase()
-
-        // Never treat advertising endpoints as radio streams. WebView can
-        // request Google ad HTML while the station page is loading.
-        if (host == "doubleclick.net" || host.endsWith(".doubleclick.net") ||
-            host == "googleadservices.com" || host.endsWith(".googleadservices.com") ||
-            host == "googlesyndication.com" || host.endsWith(".googlesyndication.com") ||
-            path.startsWith("/pagead/") || path.contains("/ads/")) return false
 
         val extension = path.substringAfterLast('.', "")
         if (extension in setOf(
@@ -363,6 +377,7 @@ class CanliRadyoDinleProvider : MainAPI() {
             val uri = runCatching { URI(absolute) }.getOrNull() ?: return
             val host = uri.host.orEmpty().lowercase()
             val path = uri.path.orEmpty().lowercase()
+            if (isBlockedAdUrl(uri)) return
             val siteHost = URI(mainUrl).host.orEmpty().lowercase()
             val isSiteHost = host == siteHost || host.endsWith(".$siteHost")
             val blockedExtension = path.substringAfterLast('.', "").lowercase() in setOf(
@@ -443,6 +458,111 @@ class CanliRadyoDinleProvider : MainAPI() {
         }.distinct().take(8)
     }
 
+    private fun normalizeStationName(raw: String): String = raw.lowercase()
+        .replace("ı", "i").replace("ş", "s").replace("ğ", "g")
+        .replace("ü", "u").replace("ö", "o").replace("ç", "c")
+        .replace(Regex("""[^a-z0-9]+"""), "")
+
+    /**
+     * Fallback for pages which hide the stream until their player is started.
+     * Radio Browser exposes checked public station stream endpoints; only close
+     * station-name matches with a healthy check result are accepted.
+     */
+    private suspend fun radioBrowserCandidates(stationTitle: String): List<String> {
+        val title = cleanTitle(stationTitle).ifBlank { stationTitle }.trim()
+        val wanted = normalizeStationName(title)
+        if (wanted.length < 4) return emptyList()
+
+        val encoded = URLEncoder.encode(title, "UTF-8")
+        val mirrors = listOf(
+            "https://de1.api.radio-browser.info",
+            "https://nl1.api.radio-browser.info",
+            "https://at1.api.radio-browser.info"
+        )
+
+        for (mirror in mirrors) {
+            val body = runCatching {
+                app.get(
+                    "$mirror/json/stations/search?name=$encoded&country=Turkey&limit=20&order=clickcount&reverse=true&hidebroken=true",
+                    headers = mapOf(
+                        "User-Agent" to userAgent,
+                        "Accept" to "application/json"
+                    ),
+                    timeout = 10
+                ).text
+            }.getOrNull() ?: continue
+
+            val rows = runCatching { org.json.JSONArray(body) }.getOrNull() ?: continue
+            val matches = LinkedHashSet<String>()
+            for (index in 0 until rows.length()) {
+                val station = rows.optJSONObject(index) ?: continue
+                if (station.optInt("lastcheckok", 0) != 1) continue
+                val remoteName = station.optString("name").orEmpty()
+                val normalizedRemote = normalizeStationName(remoteName)
+                val isCloseMatch = normalizedRemote == wanted ||
+                    (wanted.length >= 5 && normalizedRemote.contains(wanted)) ||
+                    (normalizedRemote.length >= 5 && wanted.contains(normalizedRemote))
+                if (!isCloseMatch) continue
+
+                val stream = station.optString("url_resolved")
+                    .ifBlank { station.optString("url") }
+                    .trim()
+                if (stream.isBlank()) continue
+
+                val codec = station.optString("codec").uppercase()
+                val verifiedAudioCodec = listOf("MP3", "AAC", "AAC+", "OGG", "OPUS", "HLS")
+                    .any { codec.contains(it) }
+                if (isPlayerStreamUrl(stream) || verifiedAudioCodec) {
+                    val parsed = runCatching { URI(stream) }.getOrNull() ?: continue
+                    if (isBlockedAdUrl(parsed)) continue
+                    matches.add(stream)
+                }
+            }
+            if (matches.isNotEmpty()) return matches.take(4)
+        }
+        return emptyList()
+    }
+
+    private val radioPlayerActivationScript = """
+        (function () {
+          if (window.__neonRadioActivationScheduled) return;
+          window.__neonRadioActivationScheduled = true;
+
+          function activateRadioPlayer() {
+            try {
+              var all = Array.prototype.slice.call(
+                document.querySelectorAll('a,button,[role="button"],.jp-play,.mejs-play,.play-button,.player-play,.plyr__control')
+              );
+              var target = all.find(function (el) {
+                var text = ((el.innerText || el.textContent || '') + ' ' +
+                  (el.getAttribute('aria-label') || '') + ' ' +
+                  (el.getAttribute('title') || '') + ' ' +
+                  (el.className || '')).toLowerCase().replace(/\s+/g, ' ').trim();
+                return text === 'yayın 1' || text === 'yayin 1' ||
+                  /(^|\\s)(jp-play|mejs-play|play-button|player-play)(\\s|$)/.test(text) ||
+                  /play audio|oynat|çal|dinle/.test(text);
+              });
+              if (target && !target.__neonRadioClicked) {
+                target.__neonRadioClicked = true;
+                target.click();
+              }
+
+              Array.prototype.slice.call(document.querySelectorAll('audio,video')).forEach(function (media) {
+                if (media.paused) {
+                  var promise = media.play();
+                  if (promise && promise.catch) promise.catch(function () {});
+                }
+              });
+            } catch (_) {}
+          }
+
+          [700, 1600, 3000, 5200].forEach(function (delay) {
+            window.setTimeout(activateRadioPlayer, delay);
+          });
+          window.addEventListener('load', activateRadioPlayer, { once: true });
+        })();
+    """.trimIndent()
+
     private fun capturedHeaders(request: okhttp3.Request): Map<String, String> {
         val result = linkedMapOf<String, String>()
         request.headers.names().forEach { key ->
@@ -502,22 +622,46 @@ class CanliRadyoDinleProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val pageUrl = absoluteUrl(data, mainUrl) ?: return false
+        if (isPlayerStreamUrl(pageUrl)) {
+            val directStreams = expandAudioPlaylist(pageUrl, pageUrl)
+            if (directStreams.isEmpty()) return false
+            directStreams.forEach { streamUrl ->
+                emitRadioLink(streamUrl, pageUrl, headers(pageUrl), callback)
+            }
+            return true
+        }
+
         val response = runCatching {
             app.get(pageUrl, headers = headers("$mainUrl/"), timeout = 20)
         }.getOrNull() ?: return false
         val document = response.document
         val directCandidates = LinkedHashSet<String>()
         directCandidates.addAll(extractAudioCandidates(response.text, document, pageUrl))
+        val stationTitle = sequenceOf(
+            document.selectFirst("h1")?.text(),
+            document.selectFirst("meta[property=og:title]")?.attr("content"),
+            document.title()
+        ).firstOrNull { !it.isNullOrBlank() }
+            ?.let(::cleanTitle)
+            .orEmpty()
+
+        // Pages may intentionally keep the source behind a click-to-play control.
+        // Prefer a checked external stream record before opening an ad-heavy WebView.
+        if (directCandidates.isEmpty()) {
+            directCandidates.addAll(radioBrowserCandidates(stationTitle))
+        }
 
         // Player settings are sometimes stored in a separate JavaScript file.
+        val pageHost = runCatching { URI(pageUrl).host.orEmpty().lowercase() }.getOrDefault("")
         val scripts = document.select("script[src]")
             .mapNotNull { absoluteUrl(it.attr("src"), pageUrl) }
-            .filter {
-                Regex("""(?i)(player|radio|audio|stream|listen|media)""")
-                    .containsMatchIn(it)
+            .filter { scriptUrl ->
+                val host = runCatching { URI(scriptUrl).host.orEmpty().lowercase() }.getOrDefault("")
+                host == pageHost || Regex("""(?i)(player|radio|audio|stream|listen|media)""")
+                    .containsMatchIn(scriptUrl)
             }
             .distinct()
-            .take(6)
+            .take(10)
 
         for (scriptUrl in scripts) {
             val scriptText = runCatching {
@@ -567,6 +711,7 @@ class CanliRadyoDinleProvider : MainAPI() {
             ),
             userAgent = userAgent,
             useOkhttp = false,
+            script = radioPlayerActivationScript,
             timeout = 28_000L
         )
 
