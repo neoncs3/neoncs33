@@ -283,6 +283,28 @@ class CanliRadyoDinleProvider : MainAPI() {
         .replace("&#x2F;", "/")
         .replace("&quot;", "\"")
 
+    private val radioMediaExtensions = listOf(
+        "m3u8", "mp3", "aac", "aacp", "ogg", "oga", "opus",
+        "pls", "m3u", "asx", "wma", "wav"
+    )
+
+    private fun mediaExtension(raw: String): String {
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return ""
+        val pathExtension = uri.path.orEmpty()
+            .substringAfterLast('.', "")
+            .lowercase()
+        if (pathExtension in radioMediaExtensions) return pathExtension
+
+        return uri.rawQuery.orEmpty()
+            .split('&')
+            .asSequence()
+            .map { it.trim().trimStart('?', '/', ';') }
+            .map { it.substringBefore('#').substringBefore('?') }
+            .map { it.substringAfterLast('.', "").lowercase() }
+            .firstOrNull { it in radioMediaExtensions }
+            .orEmpty()
+    }
+
     private fun isAudioUrl(raw: String): Boolean {
         val uri = runCatching { URI(raw) }.getOrNull() ?: return false
         if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) return false
@@ -397,10 +419,15 @@ class CanliRadyoDinleProvider : MainAPI() {
         }
 
         document.select(
-            "audio[src], audio source[src], audio[data-src], audio source[data-src], " +
+            "a[href], audio[src], audio source[src], audio[data-src], audio source[data-src], " +
                 "source[src], source[data-src], video[src], video source[src], " +
-                "[data-file], [data-stream], [data-audio], [data-url], [data-playlist]"
+                "[data-file], [data-stream], [data-audio], [data-url], [data-playlist], " +
+                "[data-source], [data-stream-url], [data-audio-url], [data-file-url], " +
+                "[data-playlist-url], [data-mp3], [data-hls]"
         ).forEach { node ->
+            val href = node.attr("href")
+            if (href.isNotBlank()) addCandidate(href)
+
             sequenceOf(
                 node.attr("src"),
                 node.attr("data-src"),
@@ -408,7 +435,14 @@ class CanliRadyoDinleProvider : MainAPI() {
                 node.attr("data-stream"),
                 node.attr("data-audio"),
                 node.attr("data-url"),
-                node.attr("data-playlist")
+                node.attr("data-playlist"),
+                node.attr("data-source"),
+                node.attr("data-stream-url"),
+                node.attr("data-audio-url"),
+                node.attr("data-file-url"),
+                node.attr("data-playlist-url"),
+                node.attr("data-mp3"),
+                node.attr("data-hls")
             ).filter { it.isNotBlank() }.forEach {
                 addCandidate(it, explicitPlayerField = true)
             }
@@ -423,9 +457,7 @@ class CanliRadyoDinleProvider : MainAPI() {
      * resolve their FileN / media lines first and then emit the real stream URL.
      */
     private suspend fun expandAudioPlaylist(url: String, referer: String): List<String> {
-        val extension = runCatching {
-            URI(url).path.orEmpty().substringAfterLast('.', "").lowercase()
-        }.getOrDefault("")
+        val extension = mediaExtension(url)
         if (extension !in setOf("pls", "m3u", "asx")) return listOf(url)
 
         val response = runCatching {
@@ -480,6 +512,36 @@ class CanliRadyoDinleProvider : MainAPI() {
             station.contains("alemfm") || station == "alem" -> listOf(
                 "https://alemfm.radyotvonline.net/alemfmaac?/;stream.mp3"
             )
+            station == "radyod" || station.contains("radyod104") -> listOf(
+                "https://moondigitaledge2.radyotvonline.net/radyod/playlist.m3u8"
+            )
+            station.contains("radyoturku") || station == "turku" -> listOf(
+                "https://yayin.radyomadyo.com:8008/stream"
+            )
+            station.contains("fenomenturk") -> listOf(
+                "https://live.radyofenomen.com/fenomenturk/abr/fenomenturk/256/chunks.m3u8"
+            )
+            station.contains("kuradyo") -> listOf(
+                "https://yayin.turkhosted.com/4591/stream"
+            )
+            station.contains("esasradyo") -> listOf(
+                "https://yayin.turkhosted.com:6034/stream/;stream.mp3"
+            )
+            station.contains("radyogun") -> listOf(
+                "https://stream.turkiyeradyolari.com:9390/stream"
+            )
+            station.contains("radyoekin") -> listOf(
+                "https://yayin.turkhosted.com/6006/stream"
+            )
+            station.contains("radyoarmoni") -> listOf(
+                "https://radyo.yayindakiler.com:4084/stream"
+            )
+            station.contains("radyosahil") -> listOf(
+                "https://radyo1.radyo-dinle.tc/8056/stream"
+            )
+            station.contains("radyosampiyon") -> listOf(
+                "https://radyo.yayin.com.tr:4106/stream"
+            )
             else -> emptyList()
         }
     }
@@ -494,49 +556,59 @@ class CanliRadyoDinleProvider : MainAPI() {
         val wanted = normalizeStationName(title)
         if (wanted.length < 4) return emptyList()
 
-        val encoded = URLEncoder.encode(title, "UTF-8")
+        val queryNames = linkedSetOf(title)
+        val withoutGeneric = title
+            .replace(Regex("""(?i)\b(radyo|radio|fm|dinle|canlı|live)\b"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (withoutGeneric.length >= 3) queryNames.add(withoutGeneric)
+
         val mirrors = listOf(
             "https://de1.api.radio-browser.info",
+            "https://de2.api.radio-browser.info",
             "https://nl1.api.radio-browser.info",
-            "https://at1.api.radio-browser.info"
+            "https://nl2.api.radio-browser.info"
         )
 
         for (mirror in mirrors) {
-            val body = runCatching {
-                app.get(
-                    "$mirror/json/stations/search?name=$encoded&country=Turkey&limit=20&order=clickcount&reverse=true&hidebroken=true",
-                    headers = mapOf(
-                        "User-Agent" to userAgent,
-                        "Accept" to "application/json"
-                    ),
-                    timeout = 10
-                ).text
-            }.getOrNull() ?: continue
-
-            val rows = runCatching { org.json.JSONArray(body) }.getOrNull() ?: continue
             val matches = LinkedHashSet<String>()
-            for (index in 0 until rows.length()) {
-                val station = rows.optJSONObject(index) ?: continue
-                if (station.optInt("lastcheckok", 0) != 1) continue
-                val remoteName = station.optString("name").orEmpty()
-                val normalizedRemote = normalizeStationName(remoteName)
-                val isCloseMatch = normalizedRemote == wanted ||
-                    (wanted.length >= 5 && normalizedRemote.contains(wanted)) ||
-                    (normalizedRemote.length >= 5 && wanted.contains(normalizedRemote))
-                if (!isCloseMatch) continue
+            for (queryName in queryNames) {
+                val encoded = URLEncoder.encode(queryName, "UTF-8")
+                val body = runCatching {
+                    app.get(
+                        "$mirror/json/stations/search?name=$encoded&countrycode=TR&limit=30&order=clickcount&reverse=true&hidebroken=true",
+                        headers = mapOf(
+                            "User-Agent" to "NeonCS-CanliRadyoDinle/10",
+                            "Accept" to "application/json"
+                        ),
+                        timeout = 10
+                    ).text
+                }.getOrNull() ?: continue
 
-                val stream = station.optString("url_resolved")
-                    .ifBlank { station.optString("url") }
-                    .trim()
-                if (stream.isBlank()) continue
+                val rows = runCatching { org.json.JSONArray(body) }.getOrNull() ?: continue
+                for (index in 0 until rows.length()) {
+                    val station = rows.optJSONObject(index) ?: continue
+                    if (station.optInt("lastcheckok", 0) != 1) continue
+                    val remoteName = station.optString("name").orEmpty()
+                    val normalizedRemote = normalizeStationName(remoteName)
+                    val isCloseMatch = normalizedRemote == wanted ||
+                        (wanted.length >= 5 && normalizedRemote.contains(wanted)) ||
+                        (normalizedRemote.length >= 5 && wanted.contains(normalizedRemote))
+                    if (!isCloseMatch) continue
 
-                val codec = station.optString("codec").uppercase()
-                val verifiedAudioCodec = listOf("MP3", "AAC", "AAC+", "OGG", "OPUS", "HLS")
-                    .any { codec.contains(it) }
-                if (isPlayerStreamUrl(stream) || verifiedAudioCodec) {
-                    val parsed = runCatching { URI(stream) }.getOrNull() ?: continue
-                    if (isBlockedAdUrl(parsed)) continue
-                    matches.add(stream)
+                    val stream = station.optString("url_resolved")
+                        .ifBlank { station.optString("url") }
+                        .trim()
+                    if (stream.isBlank()) continue
+
+                    val codec = station.optString("codec").uppercase()
+                    val verifiedAudioCodec = listOf("MP3", "AAC", "AAC+", "OGG", "OPUS", "HLS")
+                        .any { codec.contains(it) }
+                    if (isPlayerStreamUrl(stream) || verifiedAudioCodec) {
+                        val parsed = runCatching { URI(stream) }.getOrNull() ?: continue
+                        if (isBlockedAdUrl(parsed)) continue
+                        matches.add(stream)
+                    }
                 }
             }
             if (matches.isNotEmpty()) return matches.take(4)
@@ -549,11 +621,15 @@ class CanliRadyoDinleProvider : MainAPI() {
           if (window.__neonRadioActivationScheduled) return;
           window.__neonRadioActivationScheduled = true;
 
-          function activateRadioPlayer() {
+          function buttons() {
+            return Array.prototype.slice.call(
+              document.querySelectorAll('a,button,[role="button"],[data-play],.jp-play,.mejs-play,.play-button,.player-play,.plyr__control')
+            );
+          }
+
+          function clickOption(alternate) {
             try {
-              var all = Array.prototype.slice.call(
-                document.querySelectorAll('a,button,[role="button"],[data-play],.jp-play,.mejs-play,.play-button,.player-play,.plyr__control')
-              );
+              var all = buttons();
               var target = all.find(function (el) {
                 var visible = (el.innerText || el.textContent || '')
                   .toLowerCase().replace(/\s+/g, ' ').trim();
@@ -563,13 +639,22 @@ class CanliRadyoDinleProvider : MainAPI() {
                   (el.className || '') + ' ' +
                   (el.id || '')
                 ).toLowerCase();
+
+                if (alternate) {
+                  return visible === '2' || visible === 'yayin 2' ||
+                    visible === 'yayın 2' || /stream[-_ ]?2|source[-_ ]?2/.test(meta);
+                }
                 return visible === 'yayın 1' || visible === 'yayin 1' ||
                   /(^|\s)(jp-play|mejs-play|play-button|player-play)(\s|$)/.test(meta) ||
                   /play audio|oynat|çal|dinle/.test(visible + ' ' + meta);
               });
-              if (target && !target.__neonRadioClicked) {
-                target.__neonRadioClicked = true;
-                target.click();
+
+              if (target) {
+                var key = alternate ? '__neonRadioAltClicked' : '__neonRadioMainClicked';
+                if (!target[key]) {
+                  target[key] = true;
+                  target.click();
+                }
               }
 
               Array.prototype.slice.call(document.querySelectorAll('audio,video')).forEach(function (media) {
@@ -581,15 +666,18 @@ class CanliRadyoDinleProvider : MainAPI() {
             } catch (_) {}
           }
 
-          [400, 900, 1600, 2800, 4500, 7000].forEach(function (delay) {
-            window.setTimeout(activateRadioPlayer, delay);
+          [500, 1200, 2200].forEach(function (delay) {
+            window.setTimeout(function () { clickOption(false); }, delay);
+          });
+          [5200, 6800].forEach(function (delay) {
+            window.setTimeout(function () { clickOption(true); }, delay);
           });
           if (document.documentElement && window.MutationObserver) {
-            var observer = new MutationObserver(activateRadioPlayer);
+            var observer = new MutationObserver(function () { clickOption(false); });
             observer.observe(document.documentElement, { childList: true, subtree: true });
-            window.setTimeout(function () { observer.disconnect(); }, 12000);
+            window.setTimeout(function () { observer.disconnect(); }, 10000);
           }
-          window.addEventListener('load', activateRadioPlayer, { once: true });
+          window.addEventListener('load', function () { clickOption(false); }, { once: true });
         })();
     """.trimIndent()
 
@@ -607,8 +695,7 @@ class CanliRadyoDinleProvider : MainAPI() {
         requestHeaders: Map<String, String>,
         callback: (ExtractorLink) -> Unit
     ) {
-        val isHls = url.substringBefore("?").substringBefore("#")
-            .endsWith(".m3u8", true)
+        val isHls = mediaExtension(url) == "m3u8"
         val type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
         val host = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
 
@@ -720,39 +807,50 @@ class CanliRadyoDinleProvider : MainAPI() {
         }
 
         var emitted = 0
+        val emittedUrls = LinkedHashSet<String>()
         val expandedDirect = LinkedHashSet<String>()
-        for (candidate in directCandidates.take(8)) {
+        for (candidate in directCandidates.take(12)) {
             expandedDirect.addAll(expandAudioPlaylist(candidate, pageUrl))
         }
         expandedDirect.take(6).forEach { streamUrl ->
-            emitRadioLink(streamUrl, pageUrl, headers(pageUrl), callback)
-            emitted++
+            if (emittedUrls.add(streamUrl)) {
+                emitRadioLink(streamUrl, pageUrl, headers(pageUrl), callback)
+                emitted++
+            }
         }
-        if (emitted > 0) return true
+        if (emittedUrls.size >= 2) return true
 
-        // Final fallback: run the station's JavaScript player in WebView and capture
-        // the actual stream request instead of guessing an address.
+        // Run the station player and inspect both stream tabs. Do not stop at the
+        // first media request: many station pages provide a second working source.
         val audioRequestPattern = Regex(
-            """(?i)(?:\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:\?|$)|/stream(?:/|$|[?;])|/listen(?:/|$|[?;])|/radio(?:/|$|[?;])|/audio(?:/|$|[?;]))"""
+            """(?i)(?:\.(?:m3u8|mp3|aacp?|ogg|oga|opus|pls|m3u|asx|wma|wav)(?:[?#&]|$)|/(?:stream|listen|radio|audio|live|media|broadcast|shoutcast|icecast)(?:/|$|[?;]))"""
         )
         val resolver = WebViewResolver(
-            interceptUrl = audioRequestPattern,
+            // Never stop on the first media request. Collect alternate sources below.
+            interceptUrl = Regex("""(?!)"""),
             additionalUrls = listOf(
-                Regex("""(?i)(?:\.m3u8|\.mp3|\.aacp?|\.ogg|/stream|/listen|/radio|/audio)"""),
+                audioRequestPattern,
                 Regex("""(?i)^https?://[^/]+:\d{2,5}/"""),
-                Regex("""(?i)[?&](?:mount|stream|listen|audio|format|type|sid)=""")
+                Regex("""(?i)[?&](?:mount|stream|listen|audio|format|type|sid|station|output)=""")
             ),
             userAgent = userAgent,
             useOkhttp = false,
             script = radioPlayerActivationScript,
-            timeout = 28_000L
+            timeout = 18_000L
         )
 
         val captured = runCatching {
             resolver.resolveUsingWebView(
                 url = pageUrl,
                 referer = "$mainUrl/",
-                headers = headers("$mainUrl/")
+                headers = headers("$mainUrl/"),
+                requestCallBack = { request ->
+                    val requestUrl = request.url.toString()
+                    if (isPlayerStreamUrl(requestUrl)) {
+                        synchronized(emittedUrls) { emittedUrls.add(requestUrl) }
+                    }
+                    synchronized(emittedUrls) { emittedUrls.size >= 2 }
+                }
             )
         }.getOrNull()
 
@@ -764,16 +862,18 @@ class CanliRadyoDinleProvider : MainAPI() {
         val capturedStreams = requests.mapNotNull { request ->
             val streamUrl = request.url.toString()
             if (isPlayerStreamUrl(streamUrl)) streamUrl to capturedHeaders(request) else null
-        }.distinctBy { it.first }.take(6)
+        }.distinctBy { it.first }.take(8)
 
         for ((streamUrl, requestHeaders) in capturedStreams) {
             val expanded = expandAudioPlaylist(streamUrl, pageUrl)
             expanded.forEach { finalUrl ->
-                emitRadioLink(finalUrl, pageUrl, requestHeaders, callback)
-                emitted++
+                if (emittedUrls.add(finalUrl)) {
+                    emitRadioLink(finalUrl, pageUrl, requestHeaders, callback)
+                    emitted++
+                }
             }
         }
 
-        return emitted > 0
+        return emittedUrls.isNotEmpty()
     }
 }
