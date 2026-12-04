@@ -172,10 +172,10 @@
         "name": "TheDaddyLive"
     },
     {
-        "fileHash": "sha256-75f1d55aba309f628ac2a876971c5e5214b3713cb5c03aebe15296b86c836fda",
+        "fileHash": "sha256-c789cc140b0328124119d3c24b73aee967e4ea3c2620d0f460cf6b63c6cfcbd9",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 77878,
+        "fileSize": 78875,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -184,7 +184,7 @@
         "tvTypes": [
             "Live"
         ],
-        "version": 3,
+        "version": 4,
         "internalName": "XtreamIPTV",
         "description": "Xtream Codes IPTV - \u00e7oklu hesap profilleri ve canl\u0131 TV",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/XtreamIPTV.cs3",
