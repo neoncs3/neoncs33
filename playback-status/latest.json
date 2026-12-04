@@ -6,7 +6,7 @@
       "query": null,
       "item": "Canlı Radyo Dinle • Radyo D",
       "links": 1,
-      "positionMs": 1941,
+      "positionMs": 1780,
       "error": null
     },
     {
@@ -15,7 +15,7 @@
       "query": null,
       "item": "Canlı Radyo Dinle • Radyo Türkü sayfa testi",
       "links": 1,
-      "positionMs": 1700,
+      "positionMs": 1573,
       "error": null
     },
     {
@@ -42,7 +42,7 @@
       "query": null,
       "item": "Canlı Radyo Dinle • Tutku Radyo sayfa testi",
       "links": 1,
-      "positionMs": 1748,
+      "positionMs": 1863,
       "error": null
     },
     {
@@ -78,7 +78,7 @@
       "query": null,
       "item": "Canlı Radyo • Radyo D HLS oturum testi",
       "links": 1,
-      "positionMs": 1638,
+      "positionMs": 1722,
       "error": null
     },
     {
@@ -87,16 +87,34 @@
       "query": null,
       "item": "Canlı Radyo • SlowTürk HLS UserCode testi",
       "links": 1,
-      "positionMs": 1813,
+      "positionMs": 1612,
       "error": null
     },
     {
+      "provider": "Canlı Radyo • Power RB Hiphop Nimble HLS testi",
+      "status": "BLOCKED",
+      "query": null,
+      "item": "Canlı Radyo • Power RB Hiphop Nimble HLS testi",
+      "links": 3,
+      "positionMs": 0,
+      "error": "ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403. Aday denemeleri: doğrudan: Canlı Radyo • Power RB Hiphop Nimble HLS testi -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); doğrudan: Canlı Radyo • Power RB Hiphop Nimble HLS testi -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); doğrudan: Canlı Radyo • Power RB Hiphop Nimble HLS testi -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403)"
+    },
+    {
       "provider": "Canlı Radyo • PowerTürk HLS doğrudan test",
-      "status": "PASS",
+      "status": "BLOCKED",
       "query": null,
       "item": "Canlı Radyo • PowerTürk HLS doğrudan test",
       "links": 3,
-      "positionMs": 1788,
+      "positionMs": 0,
+      "error": "ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403. Aday denemeleri: doğrudan: Canlı Radyo • PowerTürk HLS doğrudan test -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); doğrudan: Canlı Radyo • PowerTürk HLS doğrudan test -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); doğrudan: Canlı Radyo • PowerTürk HLS doğrudan test -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403)"
+    },
+    {
+      "provider": "Canlı Radyo • Kral Pop HLS oturum testi",
+      "status": "PASS",
+      "query": null,
+      "item": "Canlı Radyo • Kral Pop HLS oturum testi",
+      "links": 1,
+      "positionMs": 1760,
       "error": null
     },
     {
@@ -105,7 +123,7 @@
       "query": null,
       "item": "Canlı Radyo • Kral FM HLS doğrudan test",
       "links": 1,
-      "positionMs": 1643,
+      "positionMs": 1711,
       "error": null
     },
     {
@@ -114,7 +132,7 @@
       "query": null,
       "item": "Canlı Radyo • Alem FM MP3 doğrudan test",
       "links": 1,
-      "positionMs": 1970,
+      "positionMs": 1638,
       "error": null
     },
     {
@@ -123,7 +141,7 @@
       "query": null,
       "item": "Canlı Radyo • Baba Radyo Icecast MP3 doğrudan test",
       "links": 1,
-      "positionMs": 1758,
+      "positionMs": 1525,
       "error": null
     },
     {
@@ -132,7 +150,7 @@
       "query": null,
       "item": "Canlı Radyo Dinle • Baba Radyo sayfa testi",
       "links": 1,
-      "positionMs": 1548,
+      "positionMs": 1941,
       "error": null
     },
     {
@@ -146,6 +164,6 @@
     }
   ],
   "pass": 10,
-  "blocked": 1,
+  "blocked": 3,
   "fail": 5
 }
