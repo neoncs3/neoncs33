@@ -464,6 +464,27 @@ class CanliRadyoDinleProvider : MainAPI() {
         .replace(Regex("""[^a-z0-9]+"""), "")
 
     /**
+     * Official stream endpoints supplied for these station pages. These are
+     * host-level mappings, not page-specific guesses; other stations continue
+     * through embedded-player extraction and Radio Browser discovery.
+     */
+    private fun knownStationStreams(stationTitle: String): List<String> {
+        val station = normalizeStationName(cleanTitle(stationTitle))
+        return when {
+            station.contains("powerturk") -> listOf(
+                "https://live.powerapp.com.tr/powerturk/abr/playlist.m3u8"
+            )
+            station.contains("kralfm") || station == "kral" -> listOf(
+                "https://dygedge2.radyotvonline.net/kralfm/playlist.m3u8"
+            )
+            station.contains("alemfm") || station == "alem" -> listOf(
+                "https://alemfm.radyotvonline.net/alemfmaac?/;stream.mp3"
+            )
+            else -> emptyList()
+        }
+    }
+
+    /**
      * Fallback for pages which hide the stream until their player is started.
      * Radio Browser exposes checked public station stream endpoints; only close
      * station-name matches with a healthy check result are accepted.
@@ -531,16 +552,20 @@ class CanliRadyoDinleProvider : MainAPI() {
           function activateRadioPlayer() {
             try {
               var all = Array.prototype.slice.call(
-                document.querySelectorAll('a,button,[role="button"],.jp-play,.mejs-play,.play-button,.player-play,.plyr__control')
+                document.querySelectorAll('a,button,[role="button"],[data-play],.jp-play,.mejs-play,.play-button,.player-play,.plyr__control')
               );
               var target = all.find(function (el) {
-                var text = ((el.innerText || el.textContent || '') + ' ' +
+                var visible = (el.innerText || el.textContent || '')
+                  .toLowerCase().replace(/\s+/g, ' ').trim();
+                var meta = (
                   (el.getAttribute('aria-label') || '') + ' ' +
                   (el.getAttribute('title') || '') + ' ' +
-                  (el.className || '')).toLowerCase().replace(/\s+/g, ' ').trim();
-                return text === 'yayın 1' || text === 'yayin 1' ||
-                  /(^|\s)(jp-play|mejs-play|play-button|player-play)(\s|$)/.test(text) ||
-                  /play audio|oynat|çal|dinle/.test(text);
+                  (el.className || '') + ' ' +
+                  (el.id || '')
+                ).toLowerCase();
+                return visible === 'yayın 1' || visible === 'yayin 1' ||
+                  /(^|\s)(jp-play|mejs-play|play-button|player-play)(\s|$)/.test(meta) ||
+                  /play audio|oynat|çal|dinle/.test(visible + ' ' + meta);
               });
               if (target && !target.__neonRadioClicked) {
                 target.__neonRadioClicked = true;
@@ -556,9 +581,14 @@ class CanliRadyoDinleProvider : MainAPI() {
             } catch (_) {}
           }
 
-          [700, 1600, 3000, 5200].forEach(function (delay) {
+          [400, 900, 1600, 2800, 4500, 7000].forEach(function (delay) {
             window.setTimeout(activateRadioPlayer, delay);
           });
+          if (document.documentElement && window.MutationObserver) {
+            var observer = new MutationObserver(activateRadioPlayer);
+            observer.observe(document.documentElement, { childList: true, subtree: true });
+            window.setTimeout(function () { observer.disconnect(); }, 12000);
+          }
           window.addEventListener('load', activateRadioPlayer, { once: true });
         })();
     """.trimIndent()
@@ -645,8 +675,11 @@ class CanliRadyoDinleProvider : MainAPI() {
             ?.let(::cleanTitle)
             .orEmpty()
 
+        // Use the verified station endpoints first where available.
+        directCandidates.addAll(knownStationStreams(stationTitle))
+
         // Pages may intentionally keep the source behind a click-to-play control.
-        // Prefer a checked external stream record before opening an ad-heavy WebView.
+        // Discover other stations by their exact page title before opening WebView.
         if (directCandidates.isEmpty()) {
             directCandidates.addAll(radioBrowserCandidates(stationTitle))
         }
