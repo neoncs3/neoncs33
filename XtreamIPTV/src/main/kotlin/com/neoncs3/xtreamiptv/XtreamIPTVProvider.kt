@@ -446,6 +446,10 @@ class XtreamIPTVProvider : MainAPI() {
             grouped.getOrPut(category) { mutableListOf() }.add(item)
         }
 
+        // Persist the categories actually used for the home page. The settings
+        // screen reads this same list instead of making a second API request.
+        XtreamHomeCategoryStore.rememberXtream(appContext, profile.id, grouped.keys)
+
         val offset = (page.coerceAtLeast(1) - 1) * pageSize
         val rows = mutableListOf<HomePageList>()
         var hasNext = false
