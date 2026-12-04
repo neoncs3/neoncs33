@@ -2,6 +2,8 @@ package com.neoncs3.xtreamiptv
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
@@ -474,10 +476,42 @@ internal object XtreamProfileSettings {
             .setPositiveButton("Kanal Ekle") { _, _ ->
                 showM3uEditor(context, null)
             }
+            .setNeutralButton("M3U'yu Kopyala") { _, _ ->
+                copyM3uToClipboard(context)
+            }
             .setNegativeButton("Geri") { _, _ ->
                 show(context)
             }
             .show()
+    }
+
+    private fun copyM3uToClipboard(context: Context) {
+        val channels = XtreamM3uStore.all(context)
+        if (channels.isEmpty()) {
+            Toast.makeText(context, "Kopyalanacak M3U kanalı yok.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        fun m3uAttribute(value: String): String =
+            value.replace("\\", "\\\\").replace("\"", "'").replace("\r", " ").replace("\n", " ")
+
+        val playlist = buildString {
+            append("#EXTM3U\\n")
+            channels.forEach { channel ->
+                append("#EXTINF:-1")
+                append(" tvg-name=\"").append(m3uAttribute(channel.name)).append("\"")
+                if (channel.logo.isNotBlank()) {
+                    append(" tvg-logo=\"").append(m3uAttribute(channel.logo)).append("\"")
+                }
+                append(" group-title=\"").append(m3uAttribute(channel.group)).append("\"")
+                append(",").append(channel.name).append("\\n")
+                append(channel.url).append("\\n")
+            }
+        }
+
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Xtream IPTV M3U", playlist))
+        Toast.makeText(context, "M3U listesi panoya kopyalandı.", Toast.LENGTH_LONG).show()
     }
 
     private fun showM3uChannelActions(context: Context, channel: XtreamM3uChannel) {
