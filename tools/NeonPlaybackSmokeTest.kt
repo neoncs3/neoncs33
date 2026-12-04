@@ -415,6 +415,7 @@ class NeonPlaybackSmokeTest {
     private fun realPlay(
         context: Context,
         link: ExtractorLink,
+        audioOnly: Boolean = false,
     ): Triple<Boolean, Long, String?> {
         val player = CS3IPlayer()
         val playerError = AtomicReference<String?>(null)
@@ -506,6 +507,7 @@ class NeonPlaybackSmokeTest {
         var lastPosition = 0L
         var bestPosition = 0L
         var advancedSamples = 0
+        var playingSamples = 0
         val endAt = System.currentTimeMillis() + PLAYBACK_TIMEOUT_MS
 
         while (System.currentTimeMillis() < endAt) {
@@ -528,6 +530,11 @@ class NeonPlaybackSmokeTest {
                 current = maxOf(wrapperPosition, exoPosition).coerceAtLeast(0L)
             }
 
+            val currentlyPlaying = runCatching {
+                exo?.isPlaying == true
+            }.getOrDefault(false) || exoPlaying.get()
+
+            if (currentlyPlaying) playingSamples++
             if (current > lastPosition) {
                 advancedSamples++
             }
@@ -543,12 +550,19 @@ class NeonPlaybackSmokeTest {
             // from at least two samples after the first frame.
             refreshFirstFrameState()
             val renderedAt = firstFrameAt.get()
-            if (firstFrame.get() &&
-                renderedAt > 0L &&
-                System.currentTimeMillis() - renderedAt >= MIN_PLAYBACK_MS &&
-                bestPosition >= 1_500L &&
-                advancedSamples >= 2
-            ) {
+            val videoPlaybackConfirmed =
+                firstFrame.get() &&
+                    renderedAt > 0L &&
+                    System.currentTimeMillis() - renderedAt >= MIN_PLAYBACK_MS &&
+                    bestPosition >= 1_500L &&
+                    advancedSamples >= 2
+            val audioPlaybackConfirmed =
+                audioOnly &&
+                    bestPosition >= 1_500L &&
+                    advancedSamples >= 2 &&
+                    playingSamples >= 2
+
+            if (videoPlaybackConfirmed || audioPlaybackConfirmed) {
                 break
             }
 
@@ -574,9 +588,15 @@ class NeonPlaybackSmokeTest {
 
         val error = playerError.get()
         refreshFirstFrameState()
-        val played = firstFrame.get() &&
+        val played = if (audioOnly) {
             bestPosition >= 1_500L &&
-            advancedSamples >= 2
+                advancedSamples >= 2 &&
+                playingSamples >= 2
+        } else {
+            firstFrame.get() &&
+                bestPosition >= 1_500L &&
+                advancedSamples >= 2
+        }
 
         val diagnostic = error ?: if (!played) {
             "ExoPlayer sürdürülebilir playback doğrulanamadı: position=" +
@@ -587,6 +607,10 @@ class NeonPlaybackSmokeTest {
                 advancedSamples +
                 " firstFrame=" +
                 firstFrame.get() +
+                " audioOnly=" +
+                audioOnly +
+                " playingSamples=" +
+                playingSamples +
                 " exoPlaying=" +
                 exoPlaying.get()
         } else {
@@ -1003,6 +1027,7 @@ class NeonPlaybackSmokeTest {
                 val (played, position, playerError) = realPlay(
                     context,
                     link,
+                    audioOnly = target.directLive,
                 )
 
                 Log.d(
@@ -1175,23 +1200,24 @@ class NeonPlaybackSmokeTest {
         writeReport(context, results)
 
         results.forEach {
-            println(
+            val line =
                 "NEON_PLAYBACK provider=" + it.provider +
                     " status=" + it.status +
                     " links=" + it.links +
                     " positionMs=" + it.positionMs +
                     " query=" + it.query +
                     " item=" + it.item +
-                    " error=" + it.error,
-            )
+                    " error=" + it.error
+            Log.i("NEON_PLAYBACK", line)
+            println(line)
         }
 
         val passCount = results.count { it.status == "PASS" }
         val blockedCount = results.count { it.status == "BLOCKED" }
         val failCount = results.count { it.status == "FAIL" }
-        println(
-            "NEON_PLAYBACK_SUMMARY pass=$passCount blocked=$blockedCount fail=$failCount"
-        )
+        val summary = "NEON_PLAYBACK_SUMMARY pass=$passCount blocked=$blockedCount fail=$failCount"
+        Log.i("NEON_PLAYBACK", summary)
+        println(summary)
 
         // This is a repository-wide smoke test, not a requirement that every
         // third-party website is online at the same moment. Keep per-provider
