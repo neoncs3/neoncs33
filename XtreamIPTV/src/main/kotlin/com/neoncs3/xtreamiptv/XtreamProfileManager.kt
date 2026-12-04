@@ -154,9 +154,10 @@ internal object XtreamProfileStore {
             }
 
             val parts = uri.rawPath.orEmpty().split("/").filter { it.isNotBlank() }
-            val reservedPrefix = parts.firstOrNull()?.lowercase() in
-                setOf("live", "movie", "series", "timeshift")
-            val credentialStart = if (reservedPrefix) 1 else 0
+            val routePrefixIndex = parts.indexOfFirst {
+                it.lowercase() in setOf("live", "movie", "series", "timeshift")
+            }
+            val credentialStart = if (routePrefixIndex >= 0) routePrefixIndex + 1 else 0
             if (parts.size < credentialStart + 2) return null
 
             val username = URLDecoder.decode(parts[credentialStart], "UTF-8")
@@ -165,7 +166,7 @@ internal object XtreamProfileStore {
                 username.endsWith(".php", true) || password.endsWith(".php", true)
             ) return null
 
-            val prefix = parts.take(credentialStart)
+            val prefix = if (routePrefixIndex >= 0) parts.take(routePrefixIndex) else emptyList()
             val basePath = if (prefix.isEmpty()) "" else "/" + prefix.joinToString("/")
             val server = URI(scheme, null, uri.host, uri.port, basePath, null, null)
                 .toASCIIString().trimEnd('/')
