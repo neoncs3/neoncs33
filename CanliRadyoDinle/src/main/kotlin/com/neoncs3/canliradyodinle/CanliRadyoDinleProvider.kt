@@ -278,17 +278,27 @@ class CanliRadyoDinleProvider : MainAPI() {
         if (uri.scheme !in listOf("http", "https") || uri.host.isNullOrBlank()) return false
         val path = uri.path.orEmpty().lowercase()
         val query = uri.rawQuery.orEmpty().lowercase()
-        val audioExtension = listOf(
+        val audioExtensions = listOf(
             ".m3u8", ".mp3", ".aac", ".aacp", ".ogg", ".oga",
             ".opus", ".pls", ".m3u", ".asx", ".wma", ".wav"
-        ).any { path.endsWith(it) }
+        )
+        val audioExtension = audioExtensions.any { path.endsWith(it) }
+
+        // Icecast/Shoutcast mounts are often expressed in the query portion,
+        // e.g. https://host.example/radio?/;stream.mp3. URI.path is only
+        // "/radio" in that case, so inspect query segments for a media suffix.
+        val queryAudioExtension = query.split('&').any { segment ->
+            val candidate = segment.trim().trimStart('?', '/', ';')
+            audioExtensions.any { candidate.endsWith(it) }
+        }
+
         val streamPath = Regex("""/(?:stream|listen|radio|audio)(?:/|$|[;?])""")
             .containsMatchIn(path) || path.endsWith("/;") || path == "/;"
         val streamQuery = listOf(
             "mount=", "stream=", "listen=", "type=audio", "format=audio",
             "output=mp3", "format=mp3", "audio=", "station="
         ).any { query.contains(it) }
-        return audioExtension || streamPath || streamQuery
+        return audioExtension || queryAudioExtension || streamPath || streamQuery
     }
 
     private fun isPlayerStreamUrl(raw: String): Boolean {
