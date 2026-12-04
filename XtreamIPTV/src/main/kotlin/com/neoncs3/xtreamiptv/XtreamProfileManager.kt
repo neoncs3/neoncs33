@@ -293,6 +293,7 @@ internal object XtreamM3uStore {
 internal object XtreamHomeCategoryStore {
     private const val PREFS = "neon_xtream_iptv_profiles"
     private const val HIDDEN_KEY = "hidden_home_categories"
+    private const val CACHE_KEY = "home_category_cache"
 
     fun xtreamKey(name: String): String = "xtream:$name"
     fun m3uKey(group: String): String = "m3u:$group"
@@ -313,6 +314,42 @@ internal object XtreamHomeCategoryStore {
             .edit()
             .putStringSet(HIDDEN_KEY, HashSet(keys))
             .apply()
+    }
+
+    /**
+     * The settings screen reads the category names that the provider itself
+     * successfully used to build the home page. This avoids a second,
+     * potentially incompatible API request from the settings activity.
+     */
+    fun cachedXtream(context: Context, profileId: String): List<String> {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(CACHE_KEY, "{}")
+            ?: "{}"
+        return runCatching {
+            val array = JSONObject(raw).optJSONArray(profileId) ?: return emptyList()
+            buildList {
+                for (index in 0 until array.length()) {
+                    val name = array.optString(index).trim()
+                    if (name.isNotBlank() && name !in this) add(name)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun rememberXtream(context: Context, profileId: String, names: Collection<String>) {
+        val cleanNames = names.map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (profileId.isBlank() || cleanNames.isEmpty()) return
+
+        val preferences = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val root = runCatching {
+            JSONObject(preferences.getString(CACHE_KEY, "{}") ?: "{}")
+        }.getOrDefault(JSONObject())
+        root.put(profileId, JSONArray(cleanNames))
+        preferences.edit().putString(CACHE_KEY, root.toString()).apply()
     }
 }
 
@@ -348,178 +385,191 @@ internal object XtreamProfileSettings {
 
 
     private fun showHomeCategorySettings(context: Context) {
+        val categories = LinkedHashMap<String, String>()
+        val profile = XtreamProfileStore.active(context)
+        val cachedXtream = profile?.let {
+            XtreamHomeCategoryStore.cachedXtream(context, it.id)
+        }.orEmpty()
+
+        // First show the exact categories already used by the provider's home page.
+        cachedXtream.forEach { name ->
+            categories[XtreamHomeCategoryStore.xtreamKey(name)] = "Canlı TV • $name"
+        }
+        addM3uCategories(context, categories)
+
+        if (cachedXtream.isNotEmpty() || profile == null) {
+            showHomeCategoryDialog(context, categories, null)
+            return
+        }
+
+        // No home-page cache exists yet (for example, settings were opened
+        // before the first catalogue load). Fetch once and cache the result.
         Toast.makeText(context, "Ana sayfa kategorileri yükleniyor...", Toast.LENGTH_SHORT).show()
         Thread({
-            val categories = LinkedHashMap<String, String>()
             var loadError: String? = null
-            val profile = XtreamProfileStore.active(context)
+            try {
+                val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
 
-            if (profile != null) {
-                try {
-                    val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
-                        "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
-
-                    fun request(action: String): String {
-                        val endpoint = profile.server.trimEnd('/') +
-                            "/player_api.php?$credentials&action=${URLEncoder.encode(action, "UTF-8")}"
-                        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            connectTimeout = 10000
-                            readTimeout = 15000
-                            instanceFollowRedirects = true
-                            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-                            setRequestProperty("Accept", "application/json, text/plain, */*")
+                fun request(action: String): String {
+                    val endpoint = profile.server.trimEnd('/') +
+                        "/player_api.php?$credentials&action=${URLEncoder.encode(action, "UTF-8")}"
+                    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 10000
+                        readTimeout = 15000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                        setRequestProperty("Accept", "application/json, text/plain, */*")
+                    }
+                    return try {
+                        val code = connection.responseCode
+                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        if (code !in 200..299) {
+                            throw IllegalStateException("$action HTTP $code yanıtı verdi.")
                         }
-                        return try {
-                            val code = connection.responseCode
-                            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                            val responseBody = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                            if (code !in 200..299) {
-                                throw IllegalStateException("$action HTTP $code yanıtı verdi.")
-                            }
-                            responseBody.removePrefix("\uFEFF")
-                        } finally {
-                            connection.disconnect()
-                        }
+                        body.removePrefix("\uFEFF")
+                    } finally {
+                        connection.disconnect()
                     }
-
-                    fun responseArray(raw: String, keys: List<String>): JSONArray? {
-                        runCatching { JSONArray(raw) }.getOrNull()?.let { return it }
-                        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-                        val containers = mutableListOf<JSONObject>()
-                        containers.add(root)
-                        root.optJSONObject("data")?.let(containers::add)
-                        root.optJSONObject("result")?.let(containers::add)
-                        root.optJSONObject("response")?.let(containers::add)
-
-                        for (container in containers) {
-                            for (key in keys) {
-                                container.optJSONArray(key)?.let { return it }
-                            }
-                        }
-                        root.optJSONArray("data")?.let { return it }
-                        root.optJSONArray("result")?.let { return it }
-                        return null
-                    }
-
-                    val categoryNamesById = LinkedHashMap<String, String>()
-                    val categoryRaw = runCatching { request("get_live_categories") }.getOrNull()
-                    val categoryArray = categoryRaw?.let {
-                        responseArray(
-                            it,
-                            listOf("categories", "data", "results", "result", "items")
-                        )
-                    }
-
-                    if (categoryArray != null) {
-                        for (index in 0 until categoryArray.length()) {
-                            val item = categoryArray.optJSONObject(index) ?: continue
-                            val id = item.optString("category_id")
-                                .ifBlank { item.optString("id") }
-                                .trim()
-                            val name = item.optString("category_name")
-                                .ifBlank { item.optString("name") }
-                                .ifBlank { item.optString("title") }
-                                .trim()
-                            if (name.isNotBlank()) {
-                                if (id.isNotBlank()) categoryNamesById[id] = name
-                            }
-                        }
-                    }
-
-                    // Use the same category grouping as the home page. Some panels
-                    // only reveal the usable categories through get_live_streams.
-                    val streamsRaw = request("get_live_streams")
-                    val streams = responseArray(
-                        streamsRaw,
-                        listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
-                    ) ?: throw IllegalStateException("Sunucu canlı kanal listesi döndürmedi.")
-
-                    val displayedCategories = LinkedHashSet<String>()
-                    for (index in 0 until streams.length()) {
-                        val item = streams.optJSONObject(index) ?: continue
-                        val categoryId = item.optString("category_id").trim()
-                        val categoryName = categoryNamesById[categoryId] ?: "Canlı TV"
-                        displayedCategories.add(categoryName)
-                    }
-
-                    // If the account has categories but an empty stream list, still
-                    // let the user configure the categories supplied by the panel.
-                    val effectiveNames = displayedCategories.ifEmpty {
-                        LinkedHashSet(categoryNamesById.values)
-                    }
-                    effectiveNames.forEach { name ->
-                        val key = XtreamHomeCategoryStore.xtreamKey(name)
-                        categories[key] = "Canlı TV • $name"
-                    }
-                } catch (error: Exception) {
-                    loadError = error.message ?: "Canlı TV kategorileri sunucudan alınamadı."
-                    // Keep categories found from M3U visible even if the Xtream API failed.
                 }
+
+                fun responseArray(raw: String, keys: List<String>): JSONArray? {
+                    runCatching { JSONArray(raw) }.getOrNull()?.let { return it }
+                    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+                    val containers = mutableListOf<JSONObject>()
+                    containers.add(root)
+                    root.optJSONObject("data")?.let(containers::add)
+                    root.optJSONObject("result")?.let(containers::add)
+                    root.optJSONObject("response")?.let(containers::add)
+                    for (container in containers) {
+                        for (key in keys) {
+                            container.optJSONArray(key)?.let { return it }
+                        }
+                    }
+                    root.optJSONArray("data")?.let { return it }
+                    root.optJSONArray("result")?.let { return it }
+                    return null
+                }
+
+                val categoryNamesById = LinkedHashMap<String, String>()
+                val categoryRaw = runCatching { request("get_live_categories") }.getOrNull()
+                val categoryArray = categoryRaw?.let {
+                    responseArray(it, listOf("categories", "data", "results", "result", "items"))
+                }
+                if (categoryArray != null) {
+                    for (index in 0 until categoryArray.length()) {
+                        val item = categoryArray.optJSONObject(index) ?: continue
+                        val id = item.optString("category_id")
+                            .ifBlank { item.optString("id") }
+                            .trim()
+                        val name = item.optString("category_name")
+                            .ifBlank { item.optString("name") }
+                            .ifBlank { item.optString("title") }
+                            .trim()
+                        if (id.isNotBlank() && name.isNotBlank()) categoryNamesById[id] = name
+                    }
+                }
+
+                val streams = responseArray(
+                    request("get_live_streams"),
+                    listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
+                ) ?: throw IllegalStateException("Sunucu canlı kanal listesi döndürmedi.")
+
+                val displayedCategories = LinkedHashSet<String>()
+                for (index in 0 until streams.length()) {
+                    val item = streams.optJSONObject(index) ?: continue
+                    val categoryId = item.optString("category_id").trim()
+                    displayedCategories.add(categoryNamesById[categoryId] ?: "Canlı TV")
+                }
+                val effectiveNames = displayedCategories.ifEmpty {
+                    LinkedHashSet(categoryNamesById.values)
+                }
+                XtreamHomeCategoryStore.rememberXtream(context, profile.id, effectiveNames)
+                effectiveNames.forEach { name ->
+                    categories[XtreamHomeCategoryStore.xtreamKey(name)] = "Canlı TV • $name"
+                }
+            } catch (error: Exception) {
+                loadError = error.message ?: "Canlı TV kategorileri sunucudan alınamadı."
             }
 
-            XtreamM3uStore.all(context)
-                .map { it.group.ifBlank { "Kendi M3U" } }
-                .distinct()
-                .forEach { group ->
-                    categories[XtreamHomeCategoryStore.m3uKey(group)] = "M3U • $group"
-                }
-
-            Handler(Looper.getMainLooper()).post {
-                if (categories.isEmpty()) {
-                    val message = loadError
-                        ?: "Henüz kategori bulunamadı. Önce ana sayfanın yüklenmesini ve IPTV profilini kontrol et."
-                    AlertDialog.Builder(context)
-                        .setTitle("Ana Sayfa Kategorileri")
-                        .setMessage(message)
-                        .setPositiveButton("Tamam", null)
-                        .show()
-                    return@post
-                }
-
-                val entries = categories.entries.sortedBy { it.value.lowercase() }
-                val keys = entries.map { it.key }
-                val labels = entries.map { it.value }.toTypedArray()
-                val hiddenBefore = XtreamHomeCategoryStore.hidden(context)
-                val checked = BooleanArray(keys.size) { index -> keys[index] !in hiddenBefore }
-
-                AlertDialog.Builder(context)
-                    .setTitle("Ana Sayfa Kategorileri")
-                    .setMessage(
-                        "İşaretli kategoriler ana sayfada görünür. " +
-                            "İşaretini kaldırdıkların gizlenir; kanallar silinmez."
-                    )
-                    .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                        checked[which] = isChecked
-                    }
-                    .setPositiveButton("Kaydet") { _, _ ->
-                        val currentKeys = keys.toSet()
-                        val hidden = hiddenBefore.filterNot { it in currentKeys }.toMutableSet()
-                        keys.forEachIndexed { index, key ->
-                            if (!checked[index]) hidden.add(key)
-                        }
-                        XtreamHomeCategoryStore.saveHidden(context, hidden)
-                        Toast.makeText(
-                            context,
-                            "Ana sayfa kategori ayarları kaydedildi.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    .setNeutralButton("Tümünü Göster") { _, _ ->
-                        val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toSet()
-                        XtreamHomeCategoryStore.saveHidden(context, hidden)
-                        Toast.makeText(
-                            context,
-                            "Bu listedeki tüm kategoriler gösterilecek.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                    .setNegativeButton("İptal", null)
-                    .show()
-            }
+            addM3uCategories(context, categories)
+            showHomeCategoryDialog(context, categories, loadError)
         }, "XtreamHomeCategorySettings").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    private fun addM3uCategories(
+        context: Context,
+        categories: MutableMap<String, String>
+    ) {
+        XtreamM3uStore.all(context)
+            .map { it.group.ifBlank { "Kendi M3U" } }
+            .distinct()
+            .forEach { group ->
+                categories[XtreamHomeCategoryStore.m3uKey(group)] = "M3U • $group"
+            }
+    }
+
+    private fun showHomeCategoryDialog(
+        context: Context,
+        categories: Map<String, String>,
+        loadError: String?
+    ) {
+        Handler(Looper.getMainLooper()).post {
+            if (categories.isEmpty()) {
+                val message = loadError
+                    ?: "Henüz kategori bulunamadı. Önce Xtream IPTV ana sayfasını bir kez açıp kanalların yüklenmesini sağla."
+                AlertDialog.Builder(context)
+                    .setTitle("Ana Sayfa Kategorileri")
+                    .setMessage(message)
+                    .setPositiveButton("Tamam", null)
+                    .show()
+                return@post
+            }
+
+            val entries = categories.entries.sortedBy { it.value.lowercase() }
+            val keys = entries.map { it.key }
+            val labels = entries.map { it.value }.toTypedArray()
+            val hiddenBefore = XtreamHomeCategoryStore.hidden(context)
+            val checked = BooleanArray(keys.size) { index -> keys[index] !in hiddenBefore }
+
+            AlertDialog.Builder(context)
+                .setTitle("Ana Sayfa Kategorileri • ${keys.size}")
+                .setMessage(
+                    "İşaretli kategoriler ana sayfada görünür. " +
+                        "İşaretini kaldırdıkların gizlenir; kanallar silinmez."
+                )
+                .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                    checked[which] = isChecked
+                }
+                .setPositiveButton("Kaydet") { _, _ ->
+                    val currentKeys = keys.toSet()
+                    val hidden = hiddenBefore.filterNot { it in currentKeys }.toMutableSet()
+                    keys.forEachIndexed { index, key ->
+                        if (!checked[index]) hidden.add(key)
+                    }
+                    XtreamHomeCategoryStore.saveHidden(context, hidden)
+                    Toast.makeText(
+                        context,
+                        "Ana sayfa kategori ayarları kaydedildi.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                .setNeutralButton("Tümünü Göster") { _, _ ->
+                    val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toSet()
+                    XtreamHomeCategoryStore.saveHidden(context, hidden)
+                    Toast.makeText(
+                        context,
+                        "Bu listedeki tüm kategoriler gösterilecek.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                .setNegativeButton("İptal", null)
+                .show()
         }
     }
 
