@@ -450,13 +450,19 @@ class XtreamIPTVProvider : MainAPI() {
         val rows = mutableListOf<HomePageList>()
         var hasNext = false
         grouped.forEach { (category, items) ->
-            val responses = items.drop(offset).take(pageSize)
-                .mapNotNull { createSearchResponse(profile, it, category) }
-            if (responses.isNotEmpty()) rows.add(HomePageList(category, responses, false))
-            if (items.size > offset + pageSize) hasNext = true
+            if (XtreamHomeCategoryStore.isVisible(
+                    appContext,
+                    XtreamHomeCategoryStore.xtreamKey(category)
+                )
+            ) {
+                val responses = items.drop(offset).take(pageSize)
+                    .mapNotNull { createSearchResponse(profile, it, category) }
+                if (responses.isNotEmpty()) rows.add(HomePageList(category, responses, false))
+                if (items.size > offset + pageSize) hasNext = true
+            }
         }
 
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() && streams.length() == 0) {
             throw ErrorLoadingException(
                 "Canlı kanal listesi boş veya tanınmayan biçimde döndü (get_live_streams: " +
                     streams.length() + ")."
@@ -487,9 +493,15 @@ class XtreamIPTVProvider : MainAPI() {
         XtreamM3uStore.all(appContext)
             .groupBy { it.group.ifBlank { "Kendi M3U" } }
             .forEach { (group, channels) ->
-                val items = channels.map(::createManualM3uResponse)
-                if (items.isNotEmpty()) {
-                    rows.add(HomePageList("M3U • $group", items, false))
+                if (XtreamHomeCategoryStore.isVisible(
+                        appContext,
+                        XtreamHomeCategoryStore.m3uKey(group)
+                    )
+                ) {
+                    val items = channels.map(::createManualM3uResponse)
+                    if (items.isNotEmpty()) {
+                        rows.add(HomePageList("M3U • $group", items, false))
+                    }
                 }
             }
 
@@ -504,7 +516,7 @@ class XtreamIPTVProvider : MainAPI() {
 
         if (rows.isEmpty()) {
             return diagnosticPage(
-                profileError ?: "Xtream profili eklenmemiş ve henüz özel M3U kanalı oluşturulmamış."
+                profileError ?: "Ana sayfada gösterilecek kategori kalmadı. Eklenti ayarlarından kategorileri yeniden aç."
             )
         }
         return newHomePageResponse(rows, hasNext)
