@@ -1,4 +1,4 @@
-version = 15
+version = 16
 
 cloudstream {
     description = "canliradyodinle.fm canlı radyo istasyonları"

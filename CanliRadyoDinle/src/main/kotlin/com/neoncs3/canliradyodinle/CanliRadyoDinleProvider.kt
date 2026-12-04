@@ -500,6 +500,42 @@ class CanliRadyoDinleProvider : MainAPI() {
     }
 
     /**
+     * Resolve HLS variant URIs. Most playlists follow RFC relative resolution,
+     * but Nimble sometimes emits origin-root paths without the leading slash:
+     *   playlist: https://host.example/powerrbhiphop/abr/playlist.m3u8
+     *   variant:  powerrbhiphop/256/chunks.m3u8?nimblesessionid=...
+     * In that case resolve against the origin, not the /abr/ directory.
+     */
+    private fun resolveHlsVariant(rawLine: String, playlistUrl: String): String? {
+        val line = rawLine.trim()
+        if (line.isBlank()) return null
+
+        val base = runCatching { URI(playlistUrl) }.getOrNull() ?: return null
+        val reference = runCatching { URI(line) }.getOrNull() ?: return null
+
+        if (reference.isAbsolute || line.startsWith("//") || reference.rawPath.orEmpty().startsWith("/")) {
+            return absoluteUrl(line, playlistUrl)
+        }
+
+        val baseFirstSegment = base.path.orEmpty()
+            .trim('/')
+            .substringBefore('/')
+        val variantFirstSegment = reference.path.orEmpty()
+            .trim('/')
+            .substringBefore('/')
+
+        val looksOriginRootRelative = baseFirstSegment.isNotBlank() &&
+            variantFirstSegment.equals(baseFirstSegment, ignoreCase = true)
+
+        if (looksOriginRootRelative) {
+            val rooted = "${base.scheme}://${base.rawAuthority}/${line.trimStart('/')}"
+            absoluteUrl(rooted, playlistUrl)?.let { return it }
+        }
+
+        return absoluteUrl(line, playlistUrl)
+    }
+
+    /**
      * Some stations publish a PLS/M3U/ASX playlist instead of the actual audio
      * endpoint. ExoPlayer cannot treat those small playlist files as MP3 audio;
      * resolve their FileN / media lines first and then emit the real stream URL.
@@ -541,7 +577,7 @@ class CanliRadyoDinleProvider : MainAPI() {
                 if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
                     waitingForVariant = true
                 } else if (waitingForVariant && line.isNotBlank() && !line.startsWith("#")) {
-                    absoluteUrl(line, url)
+                    resolveHlsVariant(line, url)
                         ?.takeIf(::isPlayerStreamUrl)
                         ?.let(variants::add)
                     waitingForVariant = false
@@ -587,6 +623,9 @@ class CanliRadyoDinleProvider : MainAPI() {
     private fun knownStationStreams(stationTitle: String): List<String> {
         val station = normalizeStationName(cleanTitle(stationTitle))
         return when {
+            station.contains("powerrbhiphop") -> listOf(
+                "https://listen.powerapp.com.tr/powerrbhiphop/abr/playlist.m3u8"
+            )
             station.contains("powerturk") -> listOf(
                 "https://live.powerapp.com.tr/powerturk/abr/playlist.m3u8"
             )
