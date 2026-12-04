@@ -23,6 +23,8 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.net.SocketTimeoutException
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.io.IOException
 import javax.net.ssl.SSLException
 import java.util.UUID
@@ -317,6 +319,7 @@ internal object XtreamProfileSettings {
             if (XtreamProfileStore.activeId(context) == profile.id) "Aktif profil (seçili)" else "Bu profili aktif et",
             "Profili düzenle",
             "Profili sil",
+            "Abonelik bilgileri",
             "Bağlantıyı test et"
         )
 
@@ -331,13 +334,117 @@ internal object XtreamProfileSettings {
                     }
                     1 -> showEditor(context, profile)
                     2 -> confirmDelete(context, profile)
-                    3 -> testConnection(context, profile)
+                    3 -> showAccountInfo(context, profile)
+                    4 -> testConnection(context, profile)
                 }
             }
             .setNegativeButton("Geri") { _, _ -> show(context) }
             .show()
     }
 
+
+
+    private fun showAccountInfo(context: Context, profile: XtreamProfile) {
+        Toast.makeText(context, "Abonelik bilgileri sunucudan alınıyor...", Toast.LENGTH_SHORT).show()
+        Thread({
+            val result = try {
+                val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
+                val endpoint = profile.server.trimEnd('/') + "/player_api.php?$credentials"
+                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 10000
+                    readTimeout = 15000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    setRequestProperty("Accept", "application/json, text/plain, */*")
+                }
+
+                val body = try {
+                    val code = connection.responseCode
+                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                    val responseBody = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                    if (code !in 200..299) {
+                        throw IllegalStateException("IPTV sunucusu HTTP $code yanıtı verdi.")
+                    }
+                    responseBody
+                } finally {
+                    connection.disconnect()
+                }
+
+                val root = runCatching { JSONObject(body.removePrefix("\uFEFF")) }.getOrElse {
+                    throw IllegalStateException("Sunucu abonelik bilgilerini JSON biçiminde göndermedi.")
+                }
+                val info = root.optJSONObject("user_info")
+                    ?: throw IllegalStateException("Sunucu user_info alanını göndermedi. Bu sağlayıcı abonelik ayrıntılarını desteklemiyor olabilir.")
+
+                fun field(name: String): String {
+                    val value = info.opt(name)
+                    return if (value == null || value === JSONObject.NULL) "" else value.toString().trim()
+                }
+
+                val auth = field("auth")
+                val status = field("status").ifBlank {
+                    if (auth == "0" || auth.equals("false", true)) "Giriş reddedildi" else "Belirtilmiyor"
+                }
+                val expirationRaw = field("exp_date")
+                val expiration = when {
+                    expirationRaw.isBlank() || expirationRaw.equals("null", true) ->
+                        "Süresiz / sunucu tarih bildirmedi"
+                    expirationRaw.toLongOrNull() == 0L ->
+                        "Tarih tanımlanmamış (sunucu 0 döndürdü)"
+                    expirationRaw.toLongOrNull() != null -> {
+                        val timestamp = expirationRaw.toLong()
+                        val millis = if (timestamp >= 100000000000L) timestamp else timestamp * 1000L
+                        runCatching {
+                            SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale("tr", "TR"))
+                                .format(Date(millis))
+                        }.getOrDefault(expirationRaw)
+                    }
+                    else -> expirationRaw
+                }
+
+                val maxConnections = field("max_connections").ifBlank { "Belirtilmiyor" }
+                val activeConnections = field("active_cons").ifBlank { "Belirtilmiyor" }
+                val trial = when (field("is_trial")) {
+                    "1" -> "Deneme hesabı"
+                    "0" -> "Standart abonelik"
+                    else -> "Belirtilmiyor"
+                }
+
+                buildString {
+                    append("Hesap durumu: ").append(status)
+                    append("\nBitiş tarihi: ").append(expiration)
+                    append("\nAynı anda kullanılabilecek bağlantı: ").append(maxConnections)
+                    append("\nŞu an kullanılan bağlantı: ").append(activeConnections)
+                    append("\nAbonelik türü: ").append(trial)
+                }
+            } catch (_: UnknownHostException) {
+                "Sunucu adresi bulunamadı. URL veya DNS hatalı."
+            } catch (_: SocketTimeoutException) {
+                "Sunucu zamanında yanıt vermedi."
+            } catch (_: SSLException) {
+                "HTTPS sertifika hatası. Sağlayıcının verdiği http/https adresini kontrol et."
+            } catch (error: IllegalStateException) {
+                error.message ?: "Abonelik bilgileri alınamadı."
+            } catch (_: IOException) {
+                "Sunucuya ağ bağlantısı kurulamadı."
+            } catch (error: Exception) {
+                "Abonelik bilgileri alınamadı (${error.javaClass.simpleName})."
+            }
+
+            Handler(Looper.getMainLooper()).post {
+                AlertDialog.Builder(context)
+                    .setTitle("Abonelik Bilgileri • ${profile.name}")
+                    .setMessage(result + "\n\nNot: Bağlantı limiti, aynı anda açılabilen yayın sayısını belirtir.")
+                    .setPositiveButton("Tamam", null)
+                    .show()
+            }
+        }, "XtreamAccountInfo").apply {
+            isDaemon = true
+            start()
+        }
+    }
 
     private fun testConnection(context: Context, profile: XtreamProfile) {
         Toast.makeText(context, "Giriş ve IPTV kanal listeleri kontrol ediliyor...", Toast.LENGTH_SHORT).show()
