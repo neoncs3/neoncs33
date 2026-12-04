@@ -1,4 +1,4 @@
-version = 7
+version = 8
 
 cloudstream {
     description = "Xtream Codes IPTV - çoklu hesap profilleri ve canlı TV"
