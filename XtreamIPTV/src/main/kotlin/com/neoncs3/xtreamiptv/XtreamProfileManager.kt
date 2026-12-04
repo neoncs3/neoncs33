@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -107,15 +109,29 @@ internal object XtreamProfileStore {
         }
     }
 
+    internal data class ParsedConnection(
+        val server: String,
+        val username: String,
+        val password: String,
+        val streamId: String? = null
+    )
+
     /**
-     * Accept both common Xtream forms:
-     * 1) http://host:port?username=USER&password=PASS
-     * 2) http://host/USER/PASS
+     * Path formats:
+     *   https://host/user/password
+     *   https://host/user/password/streamId
+     *   https://host/live/user/password/streamId.ts
+     * The first two credential segments are used; trailing channel IDs are not passwords.
      */
-    fun credentialsFromUrl(raw: String): Pair<String?, String?> {
+    fun parseConnectionUrl(raw: String): ParsedConnection? {
         return runCatching {
             val value = raw.trim().let { if (it.contains("://")) it else "http://$it" }
             val uri = URI(value)
+            val scheme = uri.scheme?.lowercase() ?: return null
+            if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
+                return null
+            }
+
             val queryValues = uri.rawQuery.orEmpty()
                 .split("&")
                 .filter { it.isNotBlank() }
@@ -123,45 +139,63 @@ internal object XtreamProfileStore {
                     URLDecoder.decode(part.substringBefore("="), "UTF-8") to
                         URLDecoder.decode(part.substringAfter("=", ""), "UTF-8")
                 }
-
             val queryUser = queryValues["username"]?.takeIf { it.isNotBlank() }
             val queryPassword = queryValues["password"]?.takeIf { it.isNotBlank() }
             if (queryUser != null && queryPassword != null) {
-                return@runCatching queryUser to queryPassword
-            }
-
-            val pathParts = uri.rawPath.orEmpty()
-                .split("/")
-                .filter { it.isNotBlank() }
-            if (pathParts.size >= 2) {
-                val last = URLDecoder.decode(pathParts[pathParts.lastIndex], "UTF-8")
-                val previous = URLDecoder.decode(pathParts[pathParts.lastIndex - 1], "UTF-8")
-                if (previous.isNotBlank() && last.isNotBlank() &&
-                    !previous.endsWith(".php", true) && !last.endsWith(".php", true)
-                ) {
-                    return@runCatching previous to last
+                var basePath = uri.path.orEmpty().trimEnd('/')
+                if (basePath.lowercase().endsWith("/player_api.php")) {
+                    basePath = basePath.dropLast("/player_api.php".length)
+                } else if (basePath.lowercase().endsWith("/get.php")) {
+                    basePath = basePath.dropLast("/get.php".length)
                 }
+                val server = URI(scheme, null, uri.host, uri.port, basePath, null, null)
+                    .toASCIIString().trimEnd('/')
+                return ParsedConnection(server, queryUser, queryPassword)
             }
 
-            null to null
-        }.getOrDefault(null to null)
+            val parts = uri.rawPath.orEmpty().split("/").filter { it.isNotBlank() }
+            val reservedPrefix = parts.firstOrNull()?.lowercase() in
+                setOf("live", "movie", "series", "timeshift")
+            val credentialStart = if (reservedPrefix) 1 else 0
+            if (parts.size < credentialStart + 2) return null
+
+            val username = URLDecoder.decode(parts[credentialStart], "UTF-8")
+            val password = URLDecoder.decode(parts[credentialStart + 1], "UTF-8")
+            if (username.isBlank() || password.isBlank() ||
+                username.endsWith(".php", true) || password.endsWith(".php", true)
+            ) return null
+
+            val prefix = parts.take(credentialStart)
+            val basePath = if (prefix.isEmpty()) "" else "/" + prefix.joinToString("/")
+            val server = URI(scheme, null, uri.host, uri.port, basePath, null, null)
+                .toASCIIString().trimEnd('/')
+            val streamId = parts.getOrNull(credentialStart + 2)?.takeIf { it.isNotBlank() }
+
+            ParsedConnection(server, username, password, streamId)
+        }.getOrNull()
+    }
+
+    fun credentialsFromUrl(raw: String): Pair<String?, String?> {
+        val parsed = parseConnectionUrl(raw) ?: return null to null
+        return parsed.username to parsed.password
     }
 
     fun normalizeServer(raw: String): String? {
-        var value = raw.trim()
+        val value = raw.trim()
         if (value.isBlank()) return null
-        if (!value.contains("://")) value = "http://$value"
-        value = value.substringBefore("#").substringBefore("?").trimEnd('/')
+        val parsed = parseConnectionUrl(value)
+        if (parsed != null) return parsed.server
 
+        var normalized = value
+        if (!normalized.contains("://")) normalized = "http://$normalized"
+        normalized = normalized.substringBefore("#").substringBefore("?").trimEnd('/')
         return runCatching {
-            val uri = URI(value)
+            val uri = URI(normalized)
             val scheme = uri.scheme?.lowercase() ?: return null
             if (scheme !in setOf("http", "https") ||
                 uri.host.isNullOrBlank() ||
                 uri.rawUserInfo != null
-            ) {
-                return null
-            }
+            ) return null
 
             var path = uri.path.orEmpty().trimEnd('/')
             val lowerPath = path.lowercase()
@@ -170,22 +204,83 @@ internal object XtreamProfileStore {
                     path = path.dropLast("/player_api.php".length)
                 lowerPath.endsWith("/get.php") ->
                     path = path.dropLast("/get.php".length)
-                else -> {
-                    val credentials = credentialsFromUrl(value)
-                    val parts = uri.rawPath.orEmpty().split("/").filter { it.isNotBlank() }
-                    if (credentials.first != null && credentials.second != null &&
-                        parts.size >= 2
-                    ) {
-                        path = "/" + parts.dropLast(2).joinToString("/")
-                        if (path == "/") path = ""
-                    }
-                }
             }
 
             URI(scheme, null, uri.host, uri.port, path.trimEnd('/'), null, null)
-                .toASCIIString()
-                .trimEnd('/')
+                .toASCIIString().trimEnd('/')
         }.getOrNull()
+    }
+}
+
+
+internal data class XtreamM3uChannel(
+    val id: String,
+    val name: String,
+    val url: String,
+    val logo: String,
+    val group: String
+)
+
+internal object XtreamM3uStore {
+    private const val PREFS = "neon_xtream_iptv_profiles"
+    private const val CHANNELS_KEY = "manual_m3u_channels"
+
+    fun all(context: Context): List<XtreamM3uChannel> {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(CHANNELS_KEY, "[]") ?: "[]"
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val name = item.optString("name").takeIf { it.isNotBlank() } ?: continue
+                    val url = item.optString("url").takeIf {
+                        it.startsWith("http://", true) || it.startsWith("https://", true)
+                    } ?: continue
+                    add(
+                        XtreamM3uChannel(
+                            id = id,
+                            name = name,
+                            url = url,
+                            logo = item.optString("logo"),
+                            group = item.optString("group").ifBlank { "Kendi M3U" }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun save(context: Context, channels: List<XtreamM3uChannel>) {
+        val array = JSONArray()
+        channels.forEach { channel ->
+            array.put(
+                JSONObject()
+                    .put("id", channel.id)
+                    .put("name", channel.name)
+                    .put("url", channel.url)
+                    .put("logo", channel.logo)
+                    .put("group", channel.group)
+            )
+        }
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(CHANNELS_KEY, array.toString())
+            .apply()
+    }
+
+    fun upsert(context: Context, channel: XtreamM3uChannel) {
+        val channels = all(context).toMutableList()
+        val index = channels.indexOfFirst { it.id == channel.id }
+        if (index >= 0) channels[index] = channel else channels.add(channel)
+        save(context, channels)
+    }
+
+    fun delete(context: Context, id: String) {
+        save(context, all(context).filterNot { it.id == id })
     }
 }
 
@@ -206,6 +301,9 @@ internal object XtreamProfileSettings {
             }
             .setPositiveButton("Profil Ekle") { _, _ ->
                 showEditor(context, null)
+            }
+            .setNeutralButton("M3U Listem") { _, _ ->
+                showM3uManager(context)
             }
             .setNegativeButton("Kapat", null)
             .show()
@@ -360,6 +458,139 @@ internal object XtreamProfileSettings {
             .show()
     }
 
+
+    private fun showM3uManager(context: Context) {
+        val channels = XtreamM3uStore.all(context)
+        val labels = channels.map { channel ->
+            "${channel.group}  •  ${channel.name}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(context)
+            .setTitle("Kendi M3U Listem • ${channels.size} kanal")
+            .setItems(labels) { _, index ->
+                channels.getOrNull(index)?.let { showM3uChannelActions(context, it) }
+            }
+            .setPositiveButton("Kanal Ekle") { _, _ ->
+                showM3uEditor(context, null)
+            }
+            .setNegativeButton("Geri") { _, _ ->
+                show(context)
+            }
+            .show()
+    }
+
+    private fun showM3uChannelActions(context: Context, channel: XtreamM3uChannel) {
+        AlertDialog.Builder(context)
+            .setTitle(channel.name)
+            .setItems(arrayOf("Düzenle", "Sil")) { _, index ->
+                when (index) {
+                    0 -> showM3uEditor(context, channel)
+                    1 -> AlertDialog.Builder(context)
+                        .setTitle("Kanal silinsin mi?")
+                        .setMessage(channel.name)
+                        .setPositiveButton("Sil") { _, _ ->
+                            XtreamM3uStore.delete(context, channel.id)
+                            showM3uManager(context)
+                        }
+                        .setNegativeButton("Vazgeç", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Geri") { _, _ -> showM3uManager(context) }
+            .show()
+    }
+
+    private fun showM3uEditor(context: Context, existing: XtreamM3uChannel?) {
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+
+        fun addField(hintText: String, value: String, inputTypeValue: Int): EditText {
+            val field = EditText(context).apply {
+                hint = hintText
+                setText(value)
+                inputType = inputTypeValue
+                setSingleLine(true)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            }
+            content.addView(field)
+            return field
+        }
+
+        val nameField = addField(
+            "Kanal adı",
+            existing?.name.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        )
+        val urlField = addField(
+            "Yayın URL'si (http:// veya https://)",
+            existing?.url.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        )
+        val logoField = addField(
+            "Logo URL'si (isteğe bağlı)",
+            existing?.logo.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        )
+        val groupField = addField(
+            "Liste / kategori adı",
+            existing?.group ?: "Kendi M3U",
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        )
+
+        val scroll = ScrollView(context).apply { addView(content) }
+        val dialog = AlertDialog.Builder(context)
+            .setTitle(if (existing == null) "M3U Kanalı Ekle" else "M3U Kanalını Düzenle")
+            .setView(scroll)
+            .setPositiveButton("Kaydet", null)
+            .setNegativeButton("İptal", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val channelName = nameField.text.toString().trim()
+                val streamUrl = urlField.text.toString().trim()
+                val logoUrl = logoField.text.toString().trim()
+                val groupName = groupField.text.toString().trim().ifBlank { "Kendi M3U" }
+                val uri = runCatching { URI(streamUrl) }.getOrNull()
+                val logoUri = if (logoUrl.isBlank()) null else runCatching { URI(logoUrl) }.getOrNull()
+
+                val error = when {
+                    channelName.isBlank() -> "Kanal adı gir."
+                    uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank() ->
+                        "Geçerli bir http:// veya https:// yayın URL'si gir."
+                    logoUrl.isNotBlank() &&
+                        (logoUri == null || logoUri.scheme !in setOf("http", "https") || logoUri.host.isNullOrBlank()) ->
+                        "Logo URL'si geçerli bir http:// veya https:// adresi olmalı."
+                    else -> null
+                }
+                if (error != null) {
+                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+
+                XtreamM3uStore.upsert(
+                    context,
+                    XtreamM3uChannel(
+                        id = existing?.id ?: UUID.randomUUID().toString(),
+                        name = channelName,
+                        url = streamUrl,
+                        logo = logoUrl,
+                        group = groupName
+                    )
+                )
+                dialog.dismiss()
+                Toast.makeText(context, "M3U kanalı kaydedildi.", Toast.LENGTH_SHORT).show()
+                showM3uManager(context)
+            }
+        }
+        dialog.show()
+    }
+
     private fun showEditor(context: Context, existing: XtreamProfile?) {
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -387,7 +618,7 @@ internal object XtreamProfileSettings {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         )
         val serverField = addField(
-            "Sunucu URL'si (ör. http://sunucu:8080)",
+            "Sunucu veya tam Xtream URL'si (tek parça bağlantı yapıştırabilirsin)",
             existing?.server.orEmpty(),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         )
@@ -402,6 +633,16 @@ internal object XtreamProfileSettings {
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         )
 
+        serverField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val parsed = XtreamProfileStore.parseConnectionUrl(s?.toString().orEmpty()) ?: return
+                if (usernameField.text.isNullOrBlank()) usernameField.setText(parsed.username)
+                if (passwordField.text.isNullOrBlank()) passwordField.setText(parsed.password)
+            }
+        })
+
         val scroll = ScrollView(context).apply {
             addView(content)
         }
@@ -415,17 +656,19 @@ internal object XtreamProfileSettings {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val profileName = nameField.text.toString().trim()
-                val rawServer = serverField.text.toString()
-                val embeddedCredentials = XtreamProfileStore.credentialsFromUrl(rawServer)
+                val rawServer = serverField.text.toString().trim()
+                val parsedConnection = XtreamProfileStore.parseConnectionUrl(rawServer)
                 val server = XtreamProfileStore.normalizeServer(rawServer)
+                val profileName = nameField.text.toString().trim().ifBlank {
+                    runCatching { URI(server.orEmpty()).host.orEmpty() }.getOrDefault("")
+                }
                 val username = usernameField.text.toString().trim()
-                    .ifBlank { embeddedCredentials.first.orEmpty() }
+                    .ifBlank { parsedConnection?.username.orEmpty() }
                 val password = passwordField.text.toString()
-                    .ifBlank { embeddedCredentials.second.orEmpty() }
+                    .ifBlank { parsedConnection?.password.orEmpty() }
 
                 val error = when {
-                    profileName.isBlank() -> "Profil adı gir."
+                    profileName.isBlank() -> "Profil adı otomatik oluşturulamadı; profil adı gir."
                     server == null -> "Geçerli bir http:// veya https:// sunucu adresi gir."
                     username.isBlank() -> "Kullanıcı adı gir."
                     password.isBlank() -> "Şifre gir."

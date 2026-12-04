@@ -108,9 +108,11 @@ class XtreamIPTVProvider : MainAPI() {
             val kind = json.optString("kind").trim()
             val id = json.optString("id").trim()
             val extension = json.optString("extension").trim().lowercase().ifBlank { "ts" }
-            if (profileId.isBlank() ||
-                !profileId.matches(Regex("[A-Za-z0-9_-]{1,80}")) ||
-                kind != "live" ||
+            if (kind !in setOf("live", "m3u") ||
+                (kind == "live" && (
+                    profileId.isBlank() ||
+                        !profileId.matches(Regex("[A-Za-z0-9_-]{1,80}"))
+                    )) ||
                 !id.matches(Regex("[A-Za-z0-9_-]+")) ||
                 !extension.matches(Regex("[A-Za-z0-9]{1,8}"))
             ) return null
@@ -125,6 +127,29 @@ class XtreamIPTVProvider : MainAPI() {
                 directSource = json.optString("directSource")
             )
         }.getOrNull()
+    }
+
+
+    private fun manualM3uLookupUrl(channel: XtreamM3uChannel): String {
+        return "https://m3u.neoncs.invalid/channel/" + channel.id
+    }
+
+    private fun createManualM3uResponse(channel: XtreamM3uChannel): LiveSearchResponse {
+        val path = runCatching { URI(channel.url).path.orEmpty() }.getOrDefault("").lowercase()
+        val extension = path.substringAfterLast('.', "ts").takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "ts"
+        val lookupUrl = manualM3uLookupUrl(channel)
+        routeCache[lookupUrl] = Route(
+            profileId = "",
+            kind = "m3u",
+            id = channel.id,
+            extension = extension,
+            title = channel.name,
+            poster = channel.logo,
+            directSource = channel.url
+        )
+        return newLiveSearchResponse(channel.name, lookupUrl, TvType.Live) {
+            posterUrl = channel.logo.takeIf { it.isNotBlank() }
+        }
     }
 
     private fun profileOrThrow(): XtreamProfile {
@@ -441,32 +466,77 @@ class XtreamIPTVProvider : MainAPI() {
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        return try {
-            val profile = profileOrThrow()
-            validateAccount(profile)
-            cataloguePage(profile, page, "Canlı TV")
-        } catch (error: ErrorLoadingException) {
-            diagnosticPage(error.message ?: "Canlı TV listesi yüklenemedi.")
-        } catch (error: Exception) {
-            diagnosticPage("Beklenmeyen hata: " + error.javaClass.simpleName)
+        val rows = mutableListOf<HomePageList>()
+        var hasNext = false
+        var profileError: String? = null
+
+        val profile = XtreamProfileStore.active(appContext)
+        if (profile != null) {
+            try {
+                validateAccount(profile)
+                val response = cataloguePage(profile, page, "Canlı TV")
+                rows.addAll(response.items)
+                hasNext = response.hasNext
+            } catch (error: ErrorLoadingException) {
+                profileError = error.message ?: "Xtream profili yüklenemedi."
+            } catch (error: Exception) {
+                profileError = "Xtream bağlantı hatası: " + error.javaClass.simpleName
+            }
         }
+
+        XtreamM3uStore.all(appContext)
+            .groupBy { it.group.ifBlank { "Kendi M3U" } }
+            .forEach { (group, channels) ->
+                val items = channels.map(::createManualM3uResponse)
+                if (items.isNotEmpty()) {
+                    rows.add(HomePageList("M3U • $group", items, false))
+                }
+            }
+
+        if (profileError != null && rows.isNotEmpty()) {
+            val errorItem = newLiveSearchResponse(
+                "IPTV bağlantı uyarısı: " + profileError.replace(Regex("\\s+"), " ").take(120),
+                "xtream-error://" + enc(profileError),
+                TvType.Live
+            )
+            rows.add(0, HomePageList("Xtream Profil Durumu", listOf(errorItem), false))
+        }
+
+        if (rows.isEmpty()) {
+            return diagnosticPage(
+                profileError ?: "Xtream profili eklenmemiş ve henüz özel M3U kanalı oluşturulmamış."
+            )
+        }
+        return newHomePageResponse(rows, hasNext)
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
         val q = query.trim()
         if (q.length < 2) return emptyList()
-        val profile = profileOrThrow()
-        validateAccount(profile)
-        val items = apiArray(profile, "get_live_streams")
-        return buildList {
-            for (i in 0 until items.length()) {
-                val item = items.optJSONObject(i) ?: continue
-                val title = jsonText(item, "name", "title")
-                if (title.contains(q, ignoreCase = true)) {
-                    createSearchResponse(profile, item)?.let(::add)
+
+        val results = mutableListOf<SearchResponse>()
+        XtreamM3uStore.all(appContext)
+            .filter { it.name.contains(q, ignoreCase = true) || it.group.contains(q, ignoreCase = true) }
+            .forEach { results.add(createManualM3uResponse(it)) }
+
+        val profile = XtreamProfileStore.active(appContext)
+        if (profile != null) {
+            val items = runCatching {
+                validateAccount(profile)
+                apiArray(profile, "get_live_streams")
+            }.getOrNull()
+
+            if (items != null) {
+                for (i in 0 until items.length()) {
+                    val item = items.optJSONObject(i) ?: continue
+                    val title = jsonText(item, "name", "title")
+                    if (title.contains(q, ignoreCase = true)) {
+                        createSearchResponse(profile, item)?.let(results::add)
+                    }
                 }
             }
         }
+        return results
     }
 
 
@@ -479,11 +549,13 @@ class XtreamIPTVProvider : MainAPI() {
             ?: throw ErrorLoadingException(
                 "Kanal bağlantısı bulunamadı. Canlı TV listesini yenileyip kanalı tekrar aç."
             )
-        XtreamProfileStore.byId(appContext, route.profileId)
-            ?: throw ErrorLoadingException("Bu kanalın bağlı olduğu IPTV profili silinmiş.")
+        if (route.kind == "live") {
+            XtreamProfileStore.byId(appContext, route.profileId)
+                ?: throw ErrorLoadingException("Bu kanalın bağlı olduğu IPTV profili silinmiş.")
+        } else if (route.kind != "m3u") {
+            throw ErrorLoadingException("Desteklenmeyen kanal türü.")
+        }
 
-        // As in KayraLive, the search item uses a normal stream URL and the
-        // private playback payload is carried in LoadResponse.data.
         return newLiveStreamLoadResponse(route.title, url, encodeRoute(route)) {
             posterUrl = route.poster.takeIf { it.isNotBlank() }
         }
@@ -496,6 +568,34 @@ class XtreamIPTVProvider : MainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val route = parseRoute(data) ?: return false
+
+        if (route.kind == "m3u") {
+            val directUrl = route.directSource
+            val streamUri = runCatching { URI(directUrl) }.getOrNull() ?: return false
+            if (streamUri.scheme !in setOf("http", "https") || streamUri.host.isNullOrBlank()) return false
+            val isHls = streamUri.path.orEmpty().endsWith(".m3u8", true) ||
+                streamUri.rawQuery.orEmpty().contains(".m3u8", true)
+            val referer = streamUri.scheme + "://" + streamUri.authority + "/"
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = route.title + if (isHls) " (HLS)" else " (M3U)",
+                    url = directUrl,
+                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = referer
+                    quality = Qualities.Unknown.value
+                    headers = mapOf(
+                        "User-Agent" to userAgent,
+                        "Referer" to referer,
+                        "Accept" to "*/*",
+                        "Connection" to "keep-alive"
+                    )
+                }
+            )
+            return true
+        }
+
         val profile = XtreamProfileStore.byId(appContext, route.profileId) ?: return false
         val user = Uri.encode(profile.username)
         val password = Uri.encode(profile.password)
