@@ -107,16 +107,43 @@ internal object XtreamProfileStore {
         }
     }
 
+    /**
+     * Accept both common Xtream forms:
+     * 1) http://host:port?username=USER&password=PASS
+     * 2) http://host/USER/PASS
+     */
     fun credentialsFromUrl(raw: String): Pair<String?, String?> {
         return runCatching {
             val value = raw.trim().let { if (it.contains("://")) it else "http://$it" }
-            val query = URI(value).rawQuery.orEmpty()
-            val values = query.split("&").filter { it.isNotBlank() }.associate { part ->
-                URLDecoder.decode(part.substringBefore("="), "UTF-8") to
-                    URLDecoder.decode(part.substringAfter("=", ""), "UTF-8")
+            val uri = URI(value)
+            val queryValues = uri.rawQuery.orEmpty()
+                .split("&")
+                .filter { it.isNotBlank() }
+                .associate { part ->
+                    URLDecoder.decode(part.substringBefore("="), "UTF-8") to
+                        URLDecoder.decode(part.substringAfter("=", ""), "UTF-8")
+                }
+
+            val queryUser = queryValues["username"]?.takeIf { it.isNotBlank() }
+            val queryPassword = queryValues["password"]?.takeIf { it.isNotBlank() }
+            if (queryUser != null && queryPassword != null) {
+                return@runCatching queryUser to queryPassword
             }
-            values["username"]?.takeIf { it.isNotBlank() } to
-                values["password"]?.takeIf { it.isNotBlank() }
+
+            val pathParts = uri.rawPath.orEmpty()
+                .split("/")
+                .filter { it.isNotBlank() }
+            if (pathParts.size >= 2) {
+                val last = URLDecoder.decode(pathParts[pathParts.lastIndex], "UTF-8")
+                val previous = URLDecoder.decode(pathParts[pathParts.lastIndex - 1], "UTF-8")
+                if (previous.isNotBlank() && last.isNotBlank() &&
+                    !previous.endsWith(".php", true) && !last.endsWith(".php", true)
+                ) {
+                    return@runCatching previous to last
+                }
+            }
+
+            null to null
         }.getOrDefault(null to null)
     }
 
@@ -125,10 +152,6 @@ internal object XtreamProfileStore {
         if (value.isBlank()) return null
         if (!value.contains("://")) value = "http://$value"
         value = value.substringBefore("#").substringBefore("?").trimEnd('/')
-        value = value
-            .removeSuffix("/player_api.php")
-            .removeSuffix("/get.php")
-            .trimEnd('/')
 
         return runCatching {
             val uri = URI(value)
@@ -137,12 +160,31 @@ internal object XtreamProfileStore {
                 uri.host.isNullOrBlank() ||
                 uri.rawUserInfo != null
             ) {
-                null
-            } else {
-                URI(scheme, null, uri.host, uri.port, uri.path?.trimEnd('/').orEmpty(), null, null)
-                    .toString()
-                    .trimEnd('/')
+                return null
             }
+
+            var path = uri.path.orEmpty().trimEnd('/')
+            val lowerPath = path.lowercase()
+            when {
+                lowerPath.endsWith("/player_api.php") ->
+                    path = path.dropLast("/player_api.php".length)
+                lowerPath.endsWith("/get.php") ->
+                    path = path.dropLast("/get.php".length)
+                else -> {
+                    val credentials = credentialsFromUrl(value)
+                    val parts = uri.rawPath.orEmpty().split("/").filter { it.isNotBlank() }
+                    if (credentials.first != null && credentials.second != null &&
+                        parts.size >= 2
+                    ) {
+                        path = "/" + parts.dropLast(2).joinToString("/")
+                        if (path == "/") path = ""
+                    }
+                }
+            }
+
+            URI(scheme, null, uri.host, uri.port, path.trimEnd('/'), null, null)
+                .toASCIIString()
+                .trimEnd('/')
         }.getOrNull()
     }
 }
@@ -218,10 +260,23 @@ internal object XtreamProfileSettings {
                         val code = connection.responseCode
                         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                         val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                        if (code !in 200..299) throw IllegalStateException(
-                            if (action.isNullOrBlank()) "Giriş isteği HTTP $code yanıtı verdi."
-                            else "$action isteği HTTP $code yanıtı verdi."
-                        )
+                        if (code !in 200..299) {
+                            val safeBody = body
+                                .replace(profile.username, "[kullanıcı]", ignoreCase = true)
+                                .replace(profile.password, "[şifre]", ignoreCase = true)
+                                .replace(Regex("\\s+"), " ")
+                                .trim()
+                                .take(180)
+                            val endpointName = if (action.isNullOrBlank()) {
+                                "Giriş isteği"
+                            } else {
+                                action
+                            }
+                            throw IllegalStateException(
+                                "$endpointName HTTP $code yanıtı verdi." +
+                                    if (safeBody.isNotBlank()) " Sunucu yanıtı: $safeBody" else ""
+                            )
+                        }
                         body
                     } finally {
                         connection.disconnect()
