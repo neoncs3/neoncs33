@@ -289,20 +289,52 @@ internal object XtreamM3uStore {
     }
 }
 
+
+internal object XtreamHomeCategoryStore {
+    private const val PREFS = "neon_xtream_iptv_profiles"
+    private const val HIDDEN_KEY = "hidden_home_categories"
+
+    fun xtreamKey(name: String): String = "xtream:$name"
+    fun m3uKey(group: String): String = "m3u:$group"
+
+    fun hidden(context: Context): Set<String> =
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getStringSet(HIDDEN_KEY, emptySet())
+            ?.toSet()
+            ?: emptySet()
+
+    fun isVisible(context: Context, key: String): Boolean =
+        key !in hidden(context)
+
+    fun saveHidden(context: Context, keys: Set<String>) {
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(HIDDEN_KEY, HashSet(keys))
+            .apply()
+    }
+}
+
 internal object XtreamProfileSettings {
     fun show(context: Context) {
         val profiles = XtreamProfileStore.all(context)
         val activeId = XtreamProfileStore.activeId(context)
-        val labels = profiles.map { profile ->
+        val profileLabels = profiles.map { profile ->
             val marker = if (profile.id == activeId) "✓ " else ""
             val host = runCatching { URI(profile.server).host }.getOrNull().orEmpty()
             "$marker${profile.name}  •  $host"
-        }.toTypedArray()
+        }
+        val labels = (profileLabels + "⚙ Ana Sayfa Kategorileri").toTypedArray()
 
         AlertDialog.Builder(context)
             .setTitle("Xtream IPTV • Profiller")
             .setItems(labels) { _, index ->
-                profiles.getOrNull(index)?.let { showProfileActions(context, it) }
+                if (index == profiles.size()) {
+                    showHomeCategorySettings(context)
+                } else {
+                    profiles.getOrNull(index)?.let { showProfileActions(context, it) }
+                }
             }
             .setPositiveButton("Profil Ekle") { _, _ ->
                 showEditor(context, null)
@@ -312,6 +344,119 @@ internal object XtreamProfileSettings {
             }
             .setNegativeButton("Kapat", null)
             .show()
+    }
+
+
+    private fun showHomeCategorySettings(context: Context) {
+        Toast.makeText(context, "Ana sayfa kategorileri yükleniyor...", Toast.LENGTH_SHORT).show()
+        Thread({
+            val categories = LinkedHashMap<String, String>()
+            var loadError: String? = null
+            val profile = XtreamProfileStore.active(context)
+
+            if (profile != null) {
+                try {
+                    val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+                        "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
+                    val endpoint = profile.server.trimEnd('/') +
+                        "/player_api.php?$credentials&action=get_live_categories"
+                    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 10000
+                        readTimeout = 15000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                        setRequestProperty("Accept", "application/json, text/plain, */*")
+                    }
+
+                    val body = try {
+                        val code = connection.responseCode
+                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                        val responseBody = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        if (code !in 200..299) {
+                            throw IllegalStateException("IPTV sunucusu HTTP $code yanıtı verdi.")
+                        }
+                        responseBody.removePrefix("\uFEFF")
+                    } finally {
+                        connection.disconnect()
+                    }
+
+                    val directArray = runCatching { JSONArray(body) }.getOrNull()
+                    val root = if (directArray == null) runCatching { JSONObject(body) }.getOrNull() else null
+                    val array = directArray
+                        ?: root?.optJSONArray("categories")
+                        ?: root?.optJSONArray("data")
+                        ?: root?.optJSONObject("data")?.optJSONArray("categories")
+                        ?: root?.optJSONArray("results")
+                        ?: throw IllegalStateException("Sunucu kategori listesi döndürmedi.")
+
+                    for (index in 0 until array.length()) {
+                        val item = array.optJSONObject(index) ?: continue
+                        val name = item.optString("category_name")
+                            .ifBlank { item.optString("name") }
+                            .trim()
+                        if (name.isNotBlank()) {
+                            val key = XtreamHomeCategoryStore.xtreamKey(name)
+                            categories[key] = "Canlı TV • $name"
+                        }
+                    }
+                } catch (error: Exception) {
+                    loadError = error.message ?: "Canlı TV kategorileri sunucudan alınamadı."
+                }
+            }
+
+            XtreamM3uStore.all(context)
+                .map { it.group.ifBlank { "Kendi M3U" } }
+                .distinct()
+                .forEach { group ->
+                    categories[XtreamHomeCategoryStore.m3uKey(group)] = "M3U • $group"
+                }
+
+            Handler(Looper.getMainLooper()).post {
+                if (categories.isEmpty()) {
+                    val message = loadError
+                        ?: "Henüz kategori bulunamadı. Bir Xtream profili ekle veya M3U Listem bölümüne kanal ekle."
+                    AlertDialog.Builder(context)
+                        .setTitle("Ana Sayfa Kategorileri")
+                        .setMessage(message)
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                    return@post
+                }
+
+                val entries = categories.entries.sortedBy { it.value.lowercase() }
+                val keys = entries.map { it.key }
+                val labels = entries.map { it.value }.toTypedArray()
+                val hiddenBefore = XtreamHomeCategoryStore.hidden(context)
+                val checked = BooleanArray(keys.size) { index -> keys[index] !in hiddenBefore }
+
+                AlertDialog.Builder(context)
+                    .setTitle("Ana Sayfa Kategorileri")
+                    .setMessage("İşaretli kategoriler ana sayfada görünür. İşaretini kaldırdıkların gizlenir; kanallar silinmez.")
+                    .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                        checked[which] = isChecked
+                    }
+                    .setPositiveButton("Kaydet") { _, _ ->
+                        val currentKeys = keys.toSet()
+                        val hidden = hiddenBefore.filterNot { it in currentKeys }.toMutableSet()
+                        keys.forEachIndexed { index, key ->
+                            if (!checked[index]) hidden.add(key)
+                        }
+                        XtreamHomeCategoryStore.saveHidden(context, hidden)
+                        Toast.makeText(context, "Ana sayfa kategori ayarları kaydedildi.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNeutralButton("Tümünü Göster") { _, _ ->
+                        val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toSet()
+                        XtreamHomeCategoryStore.saveHidden(context, hidden)
+                        Toast.makeText(context, "Bu listedeki tüm kategoriler gösterilecek.", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("İptal", null)
+                    .show()
+            }
+        }, "XtreamHomeCategorySettings").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun showProfileActions(context: Context, profile: XtreamProfile) {
