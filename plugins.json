@@ -44,10 +44,10 @@
     },
     {
         "iconUrl": "https://www.canliradyodinle.fm/favicon.ico",
-        "fileHash": "sha256-946190f5f7ea372bdad21c51dd41c46b2554de16b479abbd1ef00b4cea763bb3",
+        "fileHash": "sha256-272537ba543386fae25981dd02c8444f4fe5bdf0e76bd84eb982d8fcde8a994b",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 67071,
+        "fileSize": 67472,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -56,7 +56,7 @@
         "tvTypes": [
             "Live"
         ],
-        "version": 6,
+        "version": 7,
         "internalName": "CanliRadyoDinle",
         "description": "canliradyodinle.fm canl\u0131 radyo istasyonlar\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/CanliRadyoDinle.cs3",
