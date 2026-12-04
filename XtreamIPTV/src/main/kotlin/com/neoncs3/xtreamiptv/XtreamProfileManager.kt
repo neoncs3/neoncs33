@@ -11,6 +11,8 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.CheckBox
+import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
@@ -533,24 +535,72 @@ internal object XtreamProfileSettings {
 
             val entries = categories.entries.sortedBy { it.value.lowercase() }
             val keys = entries.map { it.key }
-            val labels = entries.map { it.value }.toTypedArray()
             val hiddenBefore = XtreamHomeCategoryStore.hidden(context)
-            val checked = BooleanArray(keys.size) { index -> keys[index] !in hiddenBefore }
+            val checkboxes = mutableListOf<CheckBox>()
 
-            AlertDialog.Builder(context)
-                .setTitle("Ana Sayfa Kategorileri • ${keys.size}")
-                .setMessage(
-                    "İşaretli kategoriler ana sayfada görünür. " +
-                        "İşaretini kaldırdıkların gizlenir; kanallar silinmez."
+            // Use an explicit scrollable checkbox layout instead of the
+            // platform multi-choice list: some Android TV themes show the
+            // item count/title but fail to render the list rows.
+            val content = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(20, 8, 20, 8)
+            }
+            val hint = TextView(context).apply {
+                text = "İşaretli kategoriler ana sayfada görünür. İşaretini kaldırdıkların gizlenir; kanallar silinmez."
+                textSize = 14f
+                setPadding(4, 8, 4, 16)
+            }
+            content.addView(
+                hint,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
                 )
-                .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
-                    checked[which] = isChecked
+            )
+
+            entries.forEach { entry ->
+                val checkbox = CheckBox(context).apply {
+                    text = entry.value
+                    textSize = 16f
+                    isChecked = entry.key !in hiddenBefore
+                    isFocusable = true
+                    isClickable = true
+                    setPadding(4, 8, 4, 8)
                 }
-                .setPositiveButton("Kaydet") { _, _ ->
-                    val currentKeys = keys.toSet()
-                    val hidden = hiddenBefore.filterNot { it in currentKeys }.toMutableSet()
+                checkboxes.add(checkbox)
+                content.addView(
+                    checkbox,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
+            }
+
+            val scroll = ScrollView(context).apply {
+                isFillViewport = true
+                addView(
+                    content,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                )
+            }
+
+            val dialog = AlertDialog.Builder(context)
+                .setTitle("Ana Sayfa Kategorileri • ${keys.size}")
+                .setView(scroll)
+                .setPositiveButton("Kaydet", null)
+                .setNeutralButton("Tümünü Göster", null)
+                .setNegativeButton("İptal", null)
+                .create()
+
+            dialog.setOnShowListener {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toMutableSet()
                     keys.forEachIndexed { index, key ->
-                        if (!checked[index]) hidden.add(key)
+                        if (!checkboxes[index].isChecked) hidden.add(key)
                     }
                     XtreamHomeCategoryStore.saveHidden(context, hidden)
                     Toast.makeText(
@@ -558,18 +608,20 @@ internal object XtreamProfileSettings {
                         "Ana sayfa kategori ayarları kaydedildi.",
                         Toast.LENGTH_SHORT
                     ).show()
+                    dialog.dismiss()
                 }
-                .setNeutralButton("Tümünü Göster") { _, _ ->
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                     val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toSet()
                     XtreamHomeCategoryStore.saveHidden(context, hidden)
+                    checkboxes.forEach { it.isChecked = true }
                     Toast.makeText(
                         context,
                         "Bu listedeki tüm kategoriler gösterilecek.",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
-                .setNegativeButton("İptal", null)
-                .show()
+            }
+            dialog.show()
         }
     }
 
