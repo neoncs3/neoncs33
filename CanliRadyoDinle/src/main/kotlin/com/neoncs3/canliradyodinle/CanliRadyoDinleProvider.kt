@@ -22,6 +22,11 @@ class CanliRadyoDinleProvider : MainAPI() {
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
+    // Cookies issued by streaming CDNs (for example ListenerInfo) must follow
+    // the session playlist request made later by ExoPlayer.
+    private val radioSessionCookies =
+        java.util.concurrent.ConcurrentHashMap<String, String>()
+
     private fun headers(referer: String = "$mainUrl/") = mapOf(
         "User-Agent" to userAgent,
         "Referer" to referer,
@@ -31,7 +36,8 @@ class CanliRadyoDinleProvider : MainAPI() {
 
     private fun streamHeaders(
         referer: String = "$mainUrl/",
-        captured: Map<String, String> = emptyMap()
+        captured: Map<String, String> = emptyMap(),
+        streamUrl: String? = null
     ): Map<String, String> {
         val merged = linkedMapOf<String, String>()
         merged.putAll(headers(referer))
@@ -47,11 +53,27 @@ class CanliRadyoDinleProvider : MainAPI() {
                 URI(actualReferer).let { "${it.scheme}://${it.authority}" }
             }.getOrDefault(mainUrl)
 
-        merged.entries.removeAll { it.key.equals("Origin", true) || it.key.equals("Referer", true) }
+        val host = streamUrl?.let {
+            runCatching { URI(it).host.orEmpty().lowercase() }.getOrDefault("")
+        }.orEmpty()
+        val cookieParts = linkedSetOf<String>()
+        merged.entries.filter { it.key.equals("Cookie", true) }.forEach { entry ->
+            entry.value.split(';').map { it.trim() }
+                .filter { it.isNotBlank() }.forEach(cookieParts::add)
+        }
+        radioSessionCookies[host]?.split(';')?.map { it.trim() }
+            ?.filter { it.isNotBlank() }?.forEach(cookieParts::add)
+
+        merged.entries.removeAll {
+            it.key.equals("Origin", true) ||
+                it.key.equals("Referer", true) ||
+                it.key.equals("Cookie", true)
+        }
         merged["Origin"] = actualOrigin
         merged["Referer"] = actualReferer
         merged["Accept"] = merged.entries
             .firstOrNull { it.key.equals("Accept", true) }?.value ?: "*/*"
+        if (cookieParts.isNotEmpty()) merged["Cookie"] = cookieParts.joinToString("; ")
         return merged
     }
 
@@ -491,9 +513,19 @@ class CanliRadyoDinleProvider : MainAPI() {
         if (extension !in setOf("pls", "m3u", "asx", "m3u8")) return listOf(url)
 
         val response = runCatching {
-            app.get(url, headers = streamHeaders(referer, requestHeaders), timeout = 12)
+            app.get(url, headers = streamHeaders(referer, requestHeaders, url), timeout = 12)
         }.getOrNull() ?: return if (extension == "m3u8") listOf(url) else emptyList()
         if (response.code !in 200..299) return if (extension == "m3u8") listOf(url) else emptyList()
+
+        val responseCookies = runCatching {
+            response.okhttpResponse.headers.values("Set-Cookie")
+        }.getOrDefault(emptyList())
+            .map { it.substringBefore(';').trim() }
+            .filter { it.isNotBlank() && it.contains('=') }
+        val responseHost = runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
+        if (responseHost.isNotBlank() && responseCookies.isNotEmpty()) {
+            radioSessionCookies[responseHost] = responseCookies.joinToString("; ")
+        }
 
         val body = normalizePlayerText(response.text)
 
@@ -758,7 +790,7 @@ class CanliRadyoDinleProvider : MainAPI() {
                 url = url,
                 type = type
             ) {
-                val streamRequestHeaders = streamHeaders(referer, requestHeaders)
+                val streamRequestHeaders = streamHeaders(referer, requestHeaders, url)
                 val capturedReferer = streamRequestHeaders.entries
                     .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
                     ?.value ?: "$mainUrl/"
