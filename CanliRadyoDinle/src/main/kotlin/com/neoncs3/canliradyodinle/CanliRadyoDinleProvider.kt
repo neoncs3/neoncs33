@@ -29,6 +29,32 @@ class CanliRadyoDinleProvider : MainAPI() {
         "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7"
     )
 
+    private fun streamHeaders(
+        referer: String = "$mainUrl/",
+        captured: Map<String, String> = emptyMap()
+    ): Map<String, String> {
+        val merged = linkedMapOf<String, String>()
+        merged.putAll(headers(referer))
+        merged.putAll(captured)
+
+        val actualReferer = merged.entries
+            .firstOrNull { it.key.equals("Referer", true) }
+            ?.value?.takeIf { it.isNotBlank() } ?: "$mainUrl/"
+        val actualOrigin = merged.entries
+            .firstOrNull { it.key.equals("Origin", true) }
+            ?.value?.takeIf { it.isNotBlank() }
+            ?: runCatching {
+                URI(actualReferer).let { "${it.scheme}://${it.authority}" }
+            }.getOrDefault(mainUrl)
+
+        merged.entries.removeAll { it.key.equals("Origin", true) || it.key.equals("Referer", true) }
+        merged["Origin"] = actualOrigin
+        merged["Referer"] = actualReferer
+        merged["Accept"] = merged.entries
+            .firstOrNull { it.key.equals("Accept", true) }?.value ?: "*/*"
+        return merged
+    }
+
     override val mainPage = mainPageOf(
         mainUrl to "Öne Çıkan Radyolar",
         "$mainUrl/radyolar/turkce-pop-radyolari" to "Türkçe Pop",
@@ -456,16 +482,42 @@ class CanliRadyoDinleProvider : MainAPI() {
      * endpoint. ExoPlayer cannot treat those small playlist files as MP3 audio;
      * resolve their FileN / media lines first and then emit the real stream URL.
      */
-    private suspend fun expandAudioPlaylist(url: String, referer: String): List<String> {
+    private suspend fun expandAudioPlaylist(
+        url: String,
+        referer: String,
+        requestHeaders: Map<String, String> = emptyMap()
+    ): List<String> {
         val extension = mediaExtension(url)
-        if (extension !in setOf("pls", "m3u", "asx")) return listOf(url)
+        if (extension !in setOf("pls", "m3u", "asx", "m3u8")) return listOf(url)
 
         val response = runCatching {
-            app.get(url, headers = headers(referer), timeout = 12)
-        }.getOrNull() ?: return emptyList()
-        if (response.code !in 200..299) return emptyList()
+            app.get(url, headers = streamHeaders(referer, requestHeaders), timeout = 12)
+        }.getOrNull() ?: return if (extension == "m3u8") listOf(url) else emptyList()
+        if (response.code !in 200..299) return if (extension == "m3u8") listOf(url) else emptyList()
 
         val body = normalizePlayerText(response.text)
+
+        // AIS and other radio CDNs can answer the public playlist URL with an
+        // HLS master manifest whose only variant is the same path plus a
+        // listeningSessionID. ExoPlayer must receive that session URL, not a
+        // reconstructed URL without the query token.
+        if (extension == "m3u8") {
+            val variants = LinkedHashSet<String>()
+            var waitingForVariant = false
+            body.lineSequence().forEach { rawLine ->
+                val line = rawLine.trim()
+                if (line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) {
+                    waitingForVariant = true
+                } else if (waitingForVariant && line.isNotBlank() && !line.startsWith("#")) {
+                    absoluteUrl(line, url)
+                        ?.takeIf(::isPlayerStreamUrl)
+                        ?.let(variants::add)
+                    waitingForVariant = false
+                }
+            }
+            return if (variants.isNotEmpty()) variants.take(4) else listOf(url)
+        }
+
         val values = LinkedHashSet<String>()
 
         when (extension) {
@@ -706,28 +758,13 @@ class CanliRadyoDinleProvider : MainAPI() {
                 url = url,
                 type = type
             ) {
-                val capturedReferer = requestHeaders.entries
+                val streamRequestHeaders = streamHeaders(referer, requestHeaders)
+                val capturedReferer = streamRequestHeaders.entries
                     .firstOrNull { it.key.equals("Referer", ignoreCase = true) }
-                    ?.value
-                    ?.takeIf { it.isNotBlank() }
-                    ?: referer
-                val capturedUserAgent = requestHeaders.entries
-                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
-                    ?.value
-                    ?.takeIf { it.isNotBlank() }
-                    ?: userAgent
-                val capturedAccept = requestHeaders.entries
-                    .firstOrNull { it.key.equals("Accept", ignoreCase = true) }
-                    ?.value
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "*/*"
+                    ?.value ?: "$mainUrl/"
                 this.referer = capturedReferer
                 this.quality = Qualities.Unknown.value
-                this.headers = requestHeaders + mapOf(
-                    "User-Agent" to capturedUserAgent,
-                    "Referer" to capturedReferer,
-                    "Accept" to capturedAccept
-                )
+                this.headers = streamRequestHeaders
             }
         )
     }
@@ -740,7 +777,7 @@ class CanliRadyoDinleProvider : MainAPI() {
     ): Boolean {
         val pageUrl = absoluteUrl(data, mainUrl) ?: return false
         if (isPlayerStreamUrl(pageUrl)) {
-            val directStreams = expandAudioPlaylist(pageUrl, pageUrl)
+            val directStreams = expandAudioPlaylist(pageUrl, "$mainUrl/", streamHeaders("$mainUrl/"))
             if (directStreams.isEmpty()) return false
             directStreams.forEach { streamUrl ->
                 emitRadioLink(streamUrl, pageUrl, headers(pageUrl), callback)
@@ -810,7 +847,7 @@ class CanliRadyoDinleProvider : MainAPI() {
         val emittedUrls = LinkedHashSet<String>()
         val expandedDirect = LinkedHashSet<String>()
         for (candidate in directCandidates.take(12)) {
-            expandedDirect.addAll(expandAudioPlaylist(candidate, pageUrl))
+            expandedDirect.addAll(expandAudioPlaylist(candidate, "$mainUrl/", streamHeaders("$mainUrl/")))
         }
         expandedDirect.take(6).forEach { streamUrl ->
             if (emittedUrls.add(streamUrl)) {
@@ -865,7 +902,7 @@ class CanliRadyoDinleProvider : MainAPI() {
         }.distinctBy { it.first }.take(8)
 
         for ((streamUrl, requestHeaders) in capturedStreams) {
-            val expanded = expandAudioPlaylist(streamUrl, pageUrl)
+            val expanded = expandAudioPlaylist(streamUrl, pageUrl, requestHeaders)
             expanded.forEach { finalUrl ->
                 if (emittedUrls.add(finalUrl)) {
                     emitRadioLink(finalUrl, pageUrl, requestHeaders, callback)
