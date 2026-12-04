@@ -71,12 +71,12 @@ for name, expected_url in expected.items():
         raise SystemExit(f"{name} SHA-256 alanı geçersiz")
     if not isinstance(file_size, int) or file_size < 1:
         raise SystemExit(f"{name} dosya boyutu geçersiz")
-    if name == "AsyaWatch" and int(item.get("version", 0)) < 4:
+    if name == "AsyaWatch" and int(item.get("version", 0)) < 11:
         raise SystemExit("AsyaWatch sürüm 4 ve üzeri bekleniyor")
     if name == "DiziCaN" and int(item.get("version", 0)) < 12:
         raise SystemExit("DiziCaN sürüm 12 ve üzeri bekleniyor")
     if name == "CanliRadyoDinle" and int(item.get("version", 0)) < 10:
-        raise SystemExit("CanliRadyoDinle sürüm 10 ve üzeri bekleniyor")
+        raise SystemExit("CanliRadyoDinle sürüm 11 ve üzeri bekleniyor")
     print(f"{name}|{expected_url}|{file_hash}|{file_size}")
 PY
 
