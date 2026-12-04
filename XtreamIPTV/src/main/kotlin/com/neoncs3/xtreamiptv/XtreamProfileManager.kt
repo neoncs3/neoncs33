@@ -330,7 +330,7 @@ internal object XtreamProfileSettings {
         AlertDialog.Builder(context)
             .setTitle("Xtream IPTV • Profiller")
             .setItems(labels) { _, index ->
-                if (index == profiles.size()) {
+                if (index == profiles.size) {
                     showHomeCategorySettings(context)
                 } else {
                     profiles.getOrNull(index)?.let { showProfileActions(context, it) }
