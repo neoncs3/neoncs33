@@ -590,6 +590,9 @@ class CanliRadyoDinleProvider : MainAPI() {
             station.contains("powerturk") -> listOf(
                 "https://live.powerapp.com.tr/powerturk/abr/playlist.m3u8"
             )
+            station.contains("kralpop") -> listOf(
+                "https://dygedge.radyotvonline.net/kralpop/playlist.m3u8"
+            )
             station.contains("kralfm") || station == "kral" -> listOf(
                 "https://dygedge2.radyotvonline.net/kralfm/playlist.m3u8"
             )

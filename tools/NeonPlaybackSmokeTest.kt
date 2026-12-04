@@ -166,6 +166,15 @@ class NeonPlaybackSmokeTest {
             directLive = true,
         ),
         Target(
+            name = "Canlı Radyo • Kral Pop HLS oturum testi",
+            queries = emptyList(),
+            directUrls = listOf("https://dygedge.radyotvonline.net/kralpop/playlist.m3u8"),
+            pluginInternalName = "CanliRadyoDinle",
+            directOnly = true,
+            apiName = "Canlı Radyo Dinle",
+            directLive = true,
+        ),
+        Target(
             name = "Canlı Radyo • Kral FM HLS doğrudan test",
             queries = emptyList(),
             directUrls = listOf("https://dygedge2.radyotvonline.net/kralfm/playlist.m3u8"),
