@@ -539,7 +539,7 @@ class CanliRadyoDinleProvider : MainAPI() {
                   (el.getAttribute('title') || '') + ' ' +
                   (el.className || '')).toLowerCase().replace(/\s+/g, ' ').trim();
                 return text === 'yayın 1' || text === 'yayin 1' ||
-                  /(^|\\s)(jp-play|mejs-play|play-button|player-play)(\\s|$)/.test(text) ||
+                  /(^|\s)(jp-play|mejs-play|play-button|player-play)(\s|$)/.test(text) ||
                   /play audio|oynat|çal|dinle/.test(text);
               });
               if (target && !target.__neonRadioClicked) {
