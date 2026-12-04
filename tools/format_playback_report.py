@@ -62,9 +62,16 @@ def parse_logcat() -> dict | None:
     )
 
     results: list[dict] = []
-    try:
-        lines = logcat.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
+    lines: list[str] = []
+    for source in (logcat, instrumentation_log):
+        if not source.exists():
+            continue
+        try:
+            lines.extend(source.read_text(encoding="utf-8", errors="replace").splitlines())
+        except OSError:
+            continue
+
+    if not lines:
         return None
 
     for line in lines:
