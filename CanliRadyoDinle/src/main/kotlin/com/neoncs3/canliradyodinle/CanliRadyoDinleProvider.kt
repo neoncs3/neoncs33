@@ -596,6 +596,9 @@ class CanliRadyoDinleProvider : MainAPI() {
             station.contains("alemfm") || station == "alem" -> listOf(
                 "https://alemfm.radyotvonline.net/alemfmaac?/;stream.mp3"
             )
+            station.contains("slowturk") -> listOf(
+                "https://stream.radyotvonline.net/hls/play/slowturk.m3u8"
+            )
             station == "radyod" || station.contains("radyod104") -> listOf(
                 "https://moondigitaledge2.radyotvonline.net/radyod/playlist.m3u8"
             )

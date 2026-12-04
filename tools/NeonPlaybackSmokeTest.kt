@@ -148,6 +148,15 @@ class NeonPlaybackSmokeTest {
             directLive = true,
         ),
         Target(
+            name = "Canlı Radyo • SlowTürk HLS UserCode testi",
+            queries = emptyList(),
+            directUrls = listOf("https://stream.radyotvonline.net/hls/play/slowturk.m3u8"),
+            pluginInternalName = "CanliRadyoDinle",
+            directOnly = true,
+            apiName = "Canlı Radyo Dinle",
+            directLive = true,
+        ),
+        Target(
             name = "Canlı Radyo • PowerTürk HLS doğrudan test",
             queries = emptyList(),
             directUrls = listOf("https://live.powerapp.com.tr/powerturk/abr/playlist.m3u8"),

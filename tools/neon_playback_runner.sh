@@ -75,8 +75,8 @@ for name, expected_url in expected.items():
         raise SystemExit("AsyaWatch sürüm 4 ve üzeri bekleniyor")
     if name == "DiziCaN" and int(item.get("version", 0)) < 12:
         raise SystemExit("DiziCaN sürüm 12 ve üzeri bekleniyor")
-    if name == "CanliRadyoDinle" and int(item.get("version", 0)) < 12:
-        raise SystemExit("CanliRadyoDinle sürüm 12 ve üzeri bekleniyor")
+    if name == "CanliRadyoDinle" and int(item.get("version", 0)) < 13:
+        raise SystemExit("CanliRadyoDinle sürüm 13 ve üzeri bekleniyor")
     print(f"{name}|{expected_url}|{file_hash}|{file_size}")
 PY
 
