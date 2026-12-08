@@ -710,7 +710,9 @@ internal object XtreamSmartChannelSettings {
                 val profile = XtreamProfileStore.active(context)
                 if (profile != null) {
                     fetchXtreamChannels(profile).forEach { favorite ->
-                        if (favorite.logo.isBlank()) {
+                        if (favorite.logo.isBlank() &&
+                            XtreamSmartChannelStore.logoOverride(context, profile.id, favorite.streamId).isNullOrBlank()
+                        ) {
                             val logo = logos[XtreamSmartChannelStore.normalizeName(favorite.name)]
                             if (!logo.isNullOrBlank()) {
                                 overrides[profile.id + "|" + favorite.streamId] = logo
