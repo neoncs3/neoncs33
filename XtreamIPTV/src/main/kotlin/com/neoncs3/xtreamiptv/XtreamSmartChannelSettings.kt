@@ -595,7 +595,7 @@ internal object XtreamSmartChannelSettings {
                 }
 
                 if (namesByKey.isEmpty()) {
-                    return@runCatching Triple(0, 0, 0)
+                    return@runCatching Triple(0, 0, -1)
                 }
 
                 // This catalogue is downloaded once and used only when Google has
@@ -680,14 +680,17 @@ internal object XtreamSmartChannelSettings {
 
             mainHandler.post {
                 outcome.onSuccess { counts ->
+                    val report = if (counts.third < 0) {
+                        "Aktif IPTV profili ve M3U listelerinde logosu eksik kanal bulunmadı."
+                    } else {
+                        "Google Görseller'den bulunan ve indirilen: " + counts.first + "\n" +
+                            "Yedek katalogdan bulunan: " + counts.second + "\n" +
+                            "Eşleşme bulunamayan: " + counts.third + "\n\n" +
+                            "Bulunan logolar cihazda saklandı ve kanallara otomatik tanımlandı. Ana sayfayı yenile."
+                    }
                     AlertDialog.Builder(context)
                         .setTitle("Otomatik logo araması tamamlandı")
-                        .setMessage(
-                            "Google Görseller'den bulunan ve indirilen: " + counts.first + "\n" +
-                                "Yedek katalogdan bulunan: " + counts.second + "\n" +
-                                "Eşleşme bulunamayan: " + counts.third + "\n\n" +
-                                "Bulunan logolar cihazda saklandı ve kanallara otomatik tanımlandı. Ana sayfayı yenile."
-                        )
+                        .setMessage(report)
                         .setPositiveButton("Tamam", null)
                         .show()
                 }.onFailure { error ->
