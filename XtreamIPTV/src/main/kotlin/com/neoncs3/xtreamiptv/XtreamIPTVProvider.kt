@@ -370,8 +370,8 @@ class XtreamIPTVProvider : MainAPI() {
         val output = LinkedHashMap<String, String>()
         for (i in 0 until categories.length()) {
             val category = categories.optJSONObject(i) ?: continue
-            val id = jsonText(category, "category_id", "id")
-            val title = jsonText(category, "category_name", "name")
+            val id = jsonText(category, "category_id", "categoryId", "id")
+            val title = jsonText(category, "category_name", "categoryName", "name", "title")
             if (id.isNotBlank() && title.isNotBlank()) output[id] = title
         }
         return output
@@ -441,8 +441,18 @@ class XtreamIPTVProvider : MainAPI() {
         val grouped = LinkedHashMap<String, MutableList<JSONObject>>()
         for (i in 0 until streams.length()) {
             val item = streams.optJSONObject(i) ?: continue
-            val categoryId = jsonText(item, "category_id")
-            val category = categoryNames[categoryId] ?: sectionName
+            val categoryId = jsonText(item, "category_id", "categoryId")
+            val inlineCategory = jsonText(
+                item,
+                "category_name",
+                "categoryName",
+                "category_title",
+                "group-title",
+                "group"
+            )
+            val category = categoryNames[categoryId]
+                ?: inlineCategory.takeIf { it.isNotBlank() }
+                ?: sectionName
             grouped.getOrPut(category) { mutableListOf() }.add(item)
         }
 
