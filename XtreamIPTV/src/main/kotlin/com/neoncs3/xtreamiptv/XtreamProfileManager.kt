@@ -231,8 +231,89 @@ internal data class XtreamM3uChannel(
     val name: String,
     val url: String,
     val logo: String,
-    val group: String
+    val group: String,
+    val sourcePlaylistId: String? = null
 )
+
+internal data class XtreamM3uPlaylist(
+    val id: String,
+    val name: String,
+    val url: String,
+    val lastSyncedAt: Long = 0L,
+    val channelCount: Int = 0
+)
+
+internal object XtreamM3uPlaylistStore {
+    private const val PREFS = "neon_xtream_iptv_profiles"
+    private const val PLAYLISTS_KEY = "m3u_playlists"
+
+    fun all(context: Context): List<XtreamM3uPlaylist> {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(PLAYLISTS_KEY, "[]") ?: "[]"
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val id = item.optString("id").trim()
+                    val name = item.optString("name").trim()
+                    val url = item.optString("url").trim()
+                    val uri = runCatching { URI(url) }.getOrNull()
+                    if (id.isBlank() || name.isBlank() || uri == null ||
+                        uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()
+                    ) continue
+                    add(
+                        XtreamM3uPlaylist(
+                            id = id,
+                            name = name,
+                            url = url,
+                            lastSyncedAt = item.optLong("last_synced_at", 0L),
+                            channelCount = item.optInt("channel_count", 0).coerceAtLeast(0)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun save(context: Context, playlists: List<XtreamM3uPlaylist>) {
+        val array = JSONArray()
+        playlists.forEach { playlist ->
+            array.put(
+                JSONObject()
+                    .put("id", playlist.id)
+                    .put("name", playlist.name)
+                    .put("url", playlist.url)
+                    .put("last_synced_at", playlist.lastSyncedAt)
+                    .put("channel_count", playlist.channelCount)
+            )
+        }
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(PLAYLISTS_KEY, array.toString())
+            .apply()
+    }
+
+    fun upsert(context: Context, playlist: XtreamM3uPlaylist) {
+        val playlists = all(context).toMutableList()
+        val index = playlists.indexOfFirst { it.id == playlist.id }
+        if (index >= 0) {
+            playlists[index] = playlist
+        } else {
+            if (playlists.size >= 30) {
+                throw IllegalStateException("En fazla 30 kayıtlı M3U listesi ekleyebilirsin.")
+            }
+            playlists.add(playlist)
+        }
+        save(context, playlists)
+    }
+
+    fun delete(context: Context, id: String) {
+        save(context, all(context).filterNot { it.id == id })
+    }
+}
 
 internal object XtreamM3uStore {
     private const val PREFS = "neon_xtream_iptv_profiles"
@@ -258,7 +339,9 @@ internal object XtreamM3uStore {
                             name = name,
                             url = url,
                             logo = item.optString("logo"),
-                            group = item.optString("group").ifBlank { "Kendi M3U" }
+                            group = item.optString("group").ifBlank { "Kendi M3U" },
+                            sourcePlaylistId = item.optString("source_playlist_id")
+                                .takeIf { it.isNotBlank() }
                         )
                     )
                 }
@@ -276,6 +359,7 @@ internal object XtreamM3uStore {
                     .put("url", channel.url)
                     .put("logo", channel.logo)
                     .put("group", channel.group)
+                    .put("source_playlist_id", channel.sourcePlaylistId ?: "")
             )
         }
         context.applicationContext
@@ -329,11 +413,9 @@ internal object XtreamM3uStore {
                     val comma = info.indexOf(',')
                     val attributes = if (comma >= 0) info.substring(0, comma) else info
                     val listedTitle = if (comma >= 0) info.substring(comma + 1).trim() else ""
-                    pendingTitle = attribute(attributes, "tvg-name")
-                        .ifBlank { listedTitle }
+                    pendingTitle = attribute(attributes, "tvg-name").ifBlank { listedTitle }
                     pendingLogo = attribute(attributes, "tvg-logo")
-                    pendingGroup = attribute(attributes, "group-title")
-                        .ifBlank { "Kendi M3U" }
+                    pendingGroup = attribute(attributes, "group-title").ifBlank { "Kendi M3U" }
                 }
                 line.startsWith("#EXTGRP:", true) -> {
                     pendingGroup = line.substringAfter(':').trim().ifBlank { pendingGroup }
@@ -373,17 +455,114 @@ internal object XtreamM3uStore {
             }
         }
 
-        if (addedChannels.isNotEmpty()) {
-            save(context, existing + addedChannels)
-        }
+        if (addedChannels.isNotEmpty()) save(context, existing + addedChannels)
         return ImportSummary(addedChannels.size, duplicates, invalid)
+    }
+
+    /**
+     * Replaces only channels owned by the selected saved playlist. Channels
+     * created manually, imported from clipboard, or owned by other playlists
+     * remain untouched. Channel IDs are stable across refreshes.
+     */
+    fun importPlaylistText(
+        context: Context,
+        rawText: String,
+        playlistId: String,
+        playlistName: String
+    ): ImportSummary {
+        if (rawText.length > 2_000_000) {
+            throw IllegalArgumentException("M3U metni 2 MB sınırını aşıyor.")
+        }
+        val text = rawText.removePrefix("\uFEFF")
+        if (text.isBlank()) throw IllegalArgumentException("M3U listesi boş.")
+
+        val otherChannels = all(context).filter { it.sourcePlaylistId != playlistId }
+        val existingUrls = otherChannels.map { it.url.trim() }.toMutableSet()
+        val importedUrls = HashSet<String>()
+        val refreshedChannels = mutableListOf<XtreamM3uChannel>()
+        var duplicates = 0
+        var invalid = 0
+        var validEntries = 0
+        var channelIndex = 0
+        var pendingTitle = ""
+        var pendingLogo = ""
+        var pendingGroup = ""
+
+        for (lineRaw in text.lineSequence()) {
+            val line = lineRaw.trim().removePrefix("\uFEFF")
+            if (line.isBlank()) continue
+            when {
+                line.startsWith("#EXTINF:", true) -> {
+                    val info = line.substringAfter(':')
+                    val comma = info.indexOf(',')
+                    val attributes = if (comma >= 0) info.substring(0, comma) else info
+                    val listedTitle = if (comma >= 0) info.substring(comma + 1).trim() else ""
+                    pendingTitle = attribute(attributes, "tvg-name").ifBlank { listedTitle }
+                    pendingLogo = attribute(attributes, "tvg-logo")
+                    pendingGroup = attribute(attributes, "group-title")
+                }
+                line.startsWith("#EXTGRP:", true) -> {
+                    pendingGroup = line.substringAfter(':').trim().ifBlank { pendingGroup }
+                }
+                line.startsWith("#") -> Unit
+                else -> {
+                    val uri = runCatching { URI(line) }.getOrNull()
+                    if (uri == null || uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                        invalid++
+                    } else {
+                        validEntries++
+                        channelIndex++
+                        val duplicateKey = line.trim()
+                        if (duplicateKey in existingUrls || !importedUrls.add(duplicateKey)) {
+                            duplicates++
+                        } else if (otherChannels.size + refreshedChannels.size >= 5000) {
+                            invalid++
+                        } else {
+                            val fallbackTitle = uri.path?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                                ?.substringBeforeLast('.')?.replace('_', ' ')
+                                ?.takeIf { it.isNotBlank() }
+                                ?: "Kanal $channelIndex"
+                            val rawGroup = pendingGroup.ifBlank { "Genel" }
+                            val displayGroup = "$playlistName • $rawGroup"
+                            val stableId = UUID.nameUUIDFromBytes(
+                                (playlistId + "|" + line.trim()).toByteArray(Charsets.UTF_8)
+                            ).toString()
+                            refreshedChannels.add(
+                                XtreamM3uChannel(
+                                    id = stableId,
+                                    name = pendingTitle.ifBlank { fallbackTitle },
+                                    url = line,
+                                    logo = pendingLogo,
+                                    group = displayGroup,
+                                    sourcePlaylistId = playlistId
+                                )
+                            )
+                        }
+                    }
+                    pendingTitle = ""
+                    pendingLogo = ""
+                    pendingGroup = ""
+                }
+            }
+        }
+
+        if (validEntries == 0) {
+            throw IllegalArgumentException("M3U içinde geçerli bir http:// veya https:// kanal adresi bulunamadı. Eski kayıtlar korunmuştur.")
+        }
+
+        save(context, otherChannels + refreshedChannels)
+        return ImportSummary(refreshedChannels.size, duplicates, invalid)
     }
 
     fun delete(context: Context, id: String) {
         save(context, all(context).filterNot { it.id == id })
     }
-}
 
+    fun deletePlaylist(context: Context, playlistId: String) {
+        save(context, all(context).filterNot { it.sourcePlaylistId == playlistId })
+        XtreamM3uPlaylistStore.delete(context, playlistId)
+    }
+}
 
 internal object XtreamHomeCategoryStore {
     private const val PREFS = "neon_xtream_iptv_profiles"
@@ -455,6 +634,7 @@ internal object XtreamBackupStore {
     data class Summary(
         val profileCount: Int,
         val channelCount: Int,
+        val playlistCount: Int,
         val hiddenCategoryCount: Int
     )
 
@@ -462,6 +642,7 @@ internal object XtreamBackupStore {
         val profiles: List<XtreamProfile>,
         val activeProfileId: String?,
         val channels: List<XtreamM3uChannel>,
+        val playlists: List<XtreamM3uPlaylist>,
         val hiddenCategories: Set<String>,
         val categoryCache: JSONObject
     )
@@ -476,6 +657,9 @@ internal object XtreamBackupStore {
         val channels = runCatching {
             JSONArray(values["manual_m3u_channels"] as? String ?: "[]")
         }.getOrDefault(JSONArray())
+        val playlists = runCatching {
+            JSONArray(values["m3u_playlists"] as? String ?: "[]")
+        }.getOrDefault(JSONArray())
         val hidden = (values["hidden_home_categories"] as? Set<*>)
             ?.mapNotNull { it as? String }
             ?: emptyList()
@@ -485,11 +669,12 @@ internal object XtreamBackupStore {
 
         return JSONObject()
             .put("format", FORMAT)
-            .put("version", 1)
+            .put("version", 2)
             .put("created_at", System.currentTimeMillis())
             .put("profiles", profiles)
             .put("active_profile", values["active_profile"] as? String ?: "")
             .put("m3u_channels", channels)
+            .put("m3u_playlists", playlists)
             .put("hidden_categories", JSONArray(hidden))
             .put("home_category_cache", cache)
             .toString(2)
@@ -499,7 +684,7 @@ internal object XtreamBackupStore {
         val root = runCatching { JSONObject(raw) }.getOrElse {
             throw IllegalArgumentException("Yedek metni geçerli JSON değil.")
         }
-        if (root.optString("format") != FORMAT || root.optInt("version") != 1) {
+        if (root.optString("format") != FORMAT || root.optInt("version") !in 1..2) {
             throw IllegalArgumentException("Bu dosya desteklenen Neon Xtream yedeği değil.")
         }
 
@@ -550,7 +735,35 @@ internal object XtreamBackupStore {
                         name = name,
                         url = url,
                         logo = item.optString("logo"),
-                        group = item.optString("group").ifBlank { "Kendi M3U" }
+                        group = item.optString("group").ifBlank { "Kendi M3U" },
+                        sourcePlaylistId = item.optString("source_playlist_id").takeIf { it.isNotBlank() }
+                    )
+                )
+            }
+        }
+
+        val playlistArray = root.optJSONArray("m3u_playlists") ?: JSONArray()
+        val playlists = buildList {
+            val ids = HashSet<String>()
+            for (index in 0 until playlistArray.length()) {
+                val item = playlistArray.optJSONObject(index)
+                    ?: throw IllegalArgumentException("Yedekte bozuk M3U liste kaydı var.")
+                val id = item.optString("id").trim()
+                val name = item.optString("name").trim()
+                val url = item.optString("url").trim()
+                val uri = runCatching { URI(url) }.getOrNull()
+                if (id.isBlank() || !ids.add(id) || name.isBlank() ||
+                    uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()
+                ) {
+                    throw IllegalArgumentException("Yedekte geçersiz M3U liste adresi veya bilgisi var.")
+                }
+                add(
+                    XtreamM3uPlaylist(
+                        id = id,
+                        name = name,
+                        url = url,
+                        lastSyncedAt = item.optLong("last_synced_at", 0L),
+                        channelCount = item.optInt("channel_count", 0).coerceAtLeast(0)
                     )
                 )
             }
@@ -567,7 +780,7 @@ internal object XtreamBackupStore {
         val active = profiles.firstOrNull { it.id == requestedActive }?.id
             ?: profiles.firstOrNull()?.id
 
-        return Snapshot(profiles, active, channels, hidden, cache)
+        return Snapshot(profiles, active, channels, playlists, hidden, cache)
     }
 
     fun inspect(raw: String): Summary {
@@ -575,6 +788,7 @@ internal object XtreamBackupStore {
         return Summary(
             profileCount = snapshot.profiles.size,
             channelCount = snapshot.channels.size,
+            playlistCount = snapshot.playlists.size,
             hiddenCategoryCount = snapshot.hiddenCategories.size
         )
     }
@@ -608,6 +822,19 @@ internal object XtreamBackupStore {
                             .put("url", channel.url)
                             .put("logo", channel.logo)
                             .put("group", channel.group)
+                            .put("source_playlist_id", channel.sourcePlaylistId ?: "")
+                    )
+                }
+            }.toString())
+            .putString("m3u_playlists", JSONArray().apply {
+                snapshot.playlists.forEach { playlist ->
+                    put(
+                        JSONObject()
+                            .put("id", playlist.id)
+                            .put("name", playlist.name)
+                            .put("url", playlist.url)
+                            .put("last_synced_at", playlist.lastSyncedAt)
+                            .put("channel_count", playlist.channelCount)
                     )
                 }
             }.toString())
@@ -720,8 +947,8 @@ internal object XtreamProfileSettings {
         AlertDialog.Builder(context)
             .setTitle("Yedek geri yüklensin mi?")
             .setMessage(
-                "Yedekte ${summary.profileCount} IPTV profili, ${summary.channelCount} M3U kanalı " +
-                    "ve ${summary.hiddenCategoryCount} gizli kategori tercihi var.\n\n" +
+                "Yedekte ${summary.profileCount} IPTV profili, ${summary.playlistCount} kayıtlı M3U listesi, " +
+                    "${summary.channelCount} M3U kanalı ve ${summary.hiddenCategoryCount} gizli kategori tercihi var.\n\n" +
                     "Bu işlem cihazdaki mevcut IPTV profillerini, M3U kanallarını ve kategori tercihlerini " +
                     "yedekteki verilerle değiştirir. Devam etmek istiyor musun?"
             )
