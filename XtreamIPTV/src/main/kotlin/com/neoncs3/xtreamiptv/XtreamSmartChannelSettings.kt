@@ -739,7 +739,7 @@ internal object XtreamSmartChannelSettings {
             // Some Google result variants expose original image URLs in arrays
             // instead of the "ou" object field.
             Regex(
-                "https?://[^\\\"\\\\\\s<>]+\\\\.(?:png|jpe?g|webp)(?:\\\\?[^\\\"\\\\\\s<>]*)?",
+                "https?://[^\"\\s<>]+\\.(?:png|jpe?g|webp)(?:\\?[^\"\\s<>]*)?",
                 RegexOption.IGNORE_CASE
             ).findAll(html).toList()
         }
