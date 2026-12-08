@@ -105,7 +105,10 @@ internal object XtreamSmartChannelStore {
         return runCatching {
             context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString(LOGOS_KEY, "{}")?.let(::JSONObject)?.optString(key)
-                ?.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                ?.takeIf {
+                    it.startsWith("http://", true) || it.startsWith("https://", true) ||
+                        it.startsWith("file://", true)
+                }
         }.getOrNull()
     }
 
@@ -115,7 +118,11 @@ internal object XtreamSmartChannelStore {
         val root = runCatching { JSONObject(prefs.getString(LOGOS_KEY, "{}") ?: "{}") }
             .getOrDefault(JSONObject())
         values.forEach { (key, value) ->
-            if (key.isNotBlank() && (value.startsWith("http://", true) || value.startsWith("https://", true))) {
+            if (key.isNotBlank() && (
+                    value.startsWith("http://", true) || value.startsWith("https://", true) ||
+                        value.startsWith("file://", true)
+                )
+            ) {
                 root.put(key, value)
             }
         }
