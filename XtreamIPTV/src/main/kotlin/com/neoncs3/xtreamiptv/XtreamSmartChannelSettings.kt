@@ -361,12 +361,14 @@ internal object XtreamSmartChannelSettings {
             fetchXtreamChannels(profile).forEach { favorite ->
                 val candidates = mutableListOf<String>()
                 if (favorite.directSource.isNotBlank()) candidates.add(favorite.directSource)
-                val server = profile.server.trimEnd('/')
                 val user = Uri.encode(profile.username)
                 val password = Uri.encode(profile.password)
-                candidates.add(server + "/live/" + user + "/" + password + "/" + favorite.streamId + ".ts")
-                candidates.add(server + "/live/" + user + "/" + password + "/" + favorite.streamId + ".m3u8")
-                val uri = runCatching { URI(server) }.getOrNull()
+                val mediaBases = fetchMediaBases(profile)
+                mediaBases.forEach { server ->
+                    candidates.add(server + "/live/" + user + "/" + password + "/" + favorite.streamId + ".ts")
+                    candidates.add(server + "/live/" + user + "/" + password + "/" + favorite.streamId + ".m3u8")
+                }
+                val uri = runCatching { URI(mediaBases.first()) }.getOrNull()
                 val referer = uri?.let { it.scheme + "://" + it.authority + "/" }.orEmpty()
                 targets.add(
                     ChannelCandidate(
@@ -380,6 +382,61 @@ internal object XtreamSmartChannelSettings {
             }
         }
         return targets.distinctBy { it.key }
+    }
+
+    private fun fetchMediaBases(profile: XtreamProfile): List<String> {
+        val fallback = profile.server.trimEnd('/')
+        val query = "username=" + URLEncoder.encode(profile.username, "UTF-8") +
+            "&password=" + URLEncoder.encode(profile.password, "UTF-8")
+        val connection = (URL(fallback + "/player_api.php?" + query).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 9000
+            readTimeout = 12000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "application/json")
+        }
+        val root = try {
+            val code = connection.responseCode
+            if (code !in 200..299) return listOf(fallback)
+            JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+        } catch (_: Exception) {
+            return listOf(fallback)
+        } finally {
+            connection.disconnect()
+        }
+        val info = root.optJSONObject("server_info") ?: return listOf(fallback)
+        val inputUri = runCatching { URI(fallback) }.getOrNull()
+        val protocol = info.optString("server_protocol")
+            .lowercase(Locale.ROOT)
+            .takeIf { it == "http" || it == "https" }
+            ?: inputUri?.scheme?.lowercase(Locale.ROOT)
+            ?: "http"
+        val serverValue = info.optString("url").trim()
+        val serverUri = runCatching {
+            if (serverValue.isBlank()) inputUri
+            else URI(if (serverValue.contains("://")) serverValue else protocol + "://" + serverValue)
+        }.getOrNull() ?: inputUri ?: return listOf(fallback)
+        val host = serverUri.host ?: inputUri?.host ?: return listOf(fallback)
+        val path = serverUri.path?.trimEnd('/').orEmpty()
+            .ifBlank { inputUri?.path?.trimEnd('/').orEmpty() }
+        val httpPort = info.optString("port").toIntOrNull()?.takeIf { it in 1..65535 }
+        val httpsPort = info.optString("https_port").toIntOrNull()?.takeIf { it in 1..65535 }
+        val bases = linkedSetOf<String>()
+        fun add(scheme: String, port: Int?) {
+            if (scheme !in setOf("http", "https")) return
+            runCatching {
+                URI(scheme, null, host, port ?: -1, path, null, null)
+                    .toASCIIString().trimEnd('/')
+            }.getOrNull()?.let(bases::add)
+        }
+        add(protocol, if (protocol == "https") httpsPort else httpPort)
+        httpPort?.let { add("http", it) }
+        httpsPort?.let { add("https", it) }
+        add(serverUri.scheme ?: protocol, serverUri.port.takeIf { it > 0 })
+        inputUri?.let { add(it.scheme ?: protocol, it.port.takeIf { it > 0 }) }
+        bases.add(fallback)
+        return bases.toList()
     }
 
     private fun probe(url: String, referer: String, timeoutMs: Int = 4500): Pair<Boolean, String> {
