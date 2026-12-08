@@ -2261,7 +2261,8 @@ internal object XtreamProfileSettings {
                         name = channelName,
                         url = streamUrl,
                         logo = logoUrl,
-                        group = groupName
+                        group = groupName,
+                        sourcePlaylistId = existing?.sourcePlaylistId
                     )
                 )
                 dialog.dismiss()
