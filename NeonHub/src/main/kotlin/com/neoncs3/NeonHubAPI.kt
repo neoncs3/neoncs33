@@ -70,7 +70,9 @@ class NeonHubAPI : MainAPI() {
             data = route.sectionData,
             horizontalImages = request.horizontalImages
         )
-        val response = sourceRequest { source.getMainPage(page, mappedRequest) } ?: return null
+        val response = sourceRequest(sourceTimeoutMs(route.key)) {
+            source.getMainPage(page, mappedRequest)
+        } ?: return null
 
         val lists = response.items.map { section ->
             HomePageList(
@@ -195,7 +197,7 @@ class NeonHubAPI : MainAPI() {
         val completed = ConcurrentHashMap<String, T>()
         val jobs = sources.map { (key, source) ->
             launch {
-                val response = sourceRequest { request(source) }
+                val response = sourceRequest(sourceTimeoutMs(key)) { request(source) }
                 if (response != null) completed[key] = response
             }
         }
@@ -207,10 +209,19 @@ class NeonHubAPI : MainAPI() {
      * Each request has its own time limit. A timeout or temporary error only drops that source.
      * Cancellation from the caller is preserved.
      */
-    private suspend fun <T> sourceRequest(block: suspend () -> T): T? {
+    private fun sourceTimeoutMs(key: String): Long = when (key) {
+        NeonHubSettings.HUB_SOURCE_XTREAM_IPTV -> 30_000L
+        NeonHubSettings.HUB_SOURCE_RADIO -> 20_000L
+        else -> SOURCE_REQUEST_TIMEOUT_MS
+    }
+
+    private suspend fun <T> sourceRequest(
+        timeoutMs: Long = SOURCE_REQUEST_TIMEOUT_MS,
+        block: suspend () -> T
+    ): T? {
         // Limit concurrent homepage/search/catalogue requests according to the
         // selected TV profile. Each source gets its own timeout after acquiring a permit.
-        suspend fun runRequest(): T? = withTimeoutOrNull(SOURCE_REQUEST_TIMEOUT_MS) {
+        suspend fun runRequest(): T? = withTimeoutOrNull(timeoutMs) {
             try {
                 block()
             } catch (cancelled: CancellationException) {

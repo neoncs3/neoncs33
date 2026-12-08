@@ -3,6 +3,9 @@ package com.neoncs3
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.neoncs3.xtreamiptv.XtreamIPTVProvider
+import com.neoncs3.xtreamiptv.XtreamProfileStore
+import com.neoncs3.canliradyodinle.CanliRadyoDinleProvider
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
@@ -49,6 +52,8 @@ object NeonHubController {
         sources[NeonHubSettings.HUB_SOURCE_SINEMACX] = SinemaCX()
         sources[NeonHubSettings.HUB_SOURCE_TIZAM] = Tizam()
         sources[NeonHubSettings.HUB_SOURCE_WEBDRAMATURKEY] = WebDramaTurkey()
+        sources[NeonHubSettings.HUB_SOURCE_XTREAM_IPTV] = XtreamIPTVProvider()
+        sources[NeonHubSettings.HUB_SOURCE_RADIO] = CanliRadyoDinleProvider()
 
         // Apply CloudStream's provider-override values before routing by URL/name.
         sources.values.forEach { api -> runCatching { api.init() } }
@@ -78,6 +83,17 @@ object NeonHubController {
 
         val requestedHost = host(url) ?: return null
         sources.entries.firstOrNull { host(it.value.mainUrl) == requestedHost }?.key?.let { return it }
+
+        // Xtream stream URLs use the user's own IPTV server host, not the provider's
+        // synthetic mainUrl. Resolve that host against the currently selected profile.
+        if (sources.containsKey(NeonHubSettings.HUB_SOURCE_XTREAM_IPTV)) {
+            val profileHost = runCatching {
+                XtreamProfileStore.active(XtreamProfileStore.context())?.server?.let(::host)
+            }.getOrNull()
+            if (profileHost != null && profileHost == requestedHost) {
+                return NeonHubSettings.HUB_SOURCE_XTREAM_IPTV
+            }
+        }
 
         // Keep support for older, indexed Dizimag URLs as the current provider domain changes.
         if (requestedHost == "dizimag.one") {

@@ -1,9 +1,9 @@
-version = 40
+version = 41
 cloudstream {
     description = "NeonHub — neoncs3 sağlayıcılarının tek eklentide birleştirilmiş sürümü"
     authors = listOf("neoncs3")
     status = 1
-    tvTypes = listOf("Movie", "TvSeries", "AsianDrama", "Anime", "Torrent", "NSFW")
+    tvTypes = listOf("Movie", "TvSeries", "Live", "AsianDrama", "Anime", "Torrent", "NSFW")
     language = "tr"
     iconUrl = "https://raw.githubusercontent.com/neoncs3/neoncs33/master/1792415151509.jpg?v=18"
     requiresResources = true
@@ -97,6 +97,14 @@ val prepareMergedProviderSources by tasks.registering(org.gradle.api.tasks.Copy:
     }
     from(rootProject.file("WebDramaTurkey/src/main/kotlin")) {
         into("WebDramaTurkey")
+        exclude("**/*Plugin.kt")
+    }
+    from(rootProject.file("XtreamIPTV/src/main/kotlin")) {
+        into("XtreamIPTV")
+        exclude("**/*Plugin.kt")
+    }
+    from(rootProject.file("CanliRadyoDinle/src/main/kotlin")) {
+        into("CanliRadyoDinle")
         exclude("**/*Plugin.kt")
     }
 }

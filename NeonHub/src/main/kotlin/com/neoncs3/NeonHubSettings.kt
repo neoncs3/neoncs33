@@ -28,9 +28,11 @@ import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import com.neoncs3.xtreamiptv.XtreamProfileSettings
+import com.neoncs3.xtreamiptv.XtreamProfileStore
 
 /**
- * NeonHub's own settings page, with only website-source switches.
+ * NeonHub's own settings page for provider switches and integrated media controls.
  */
 object NeonHubSettings {
     const val HUB_SOURCE_ASYAFILM = "neonhub_source_asyafilm"
@@ -50,6 +52,8 @@ object NeonHubSettings {
     const val HUB_SOURCE_SINEMACX = "neonhub_source_sinemacx"
     const val HUB_SOURCE_TIZAM = "neonhub_source_tizam"
     const val HUB_SOURCE_WEBDRAMATURKEY = "neonhub_source_webdramaturkey"
+    const val HUB_SOURCE_XTREAM_IPTV = "neonhub_source_xtream_iptv"
+    const val HUB_SOURCE_RADIO = "neonhub_source_radio"
     const val HUB_LIGHT_MODE = "neonhub_light_mode" // Compatibility with prior versions.
     const val HUB_PERFORMANCE_LEVEL = "neonhub_performance_level"
 
@@ -85,10 +89,13 @@ object NeonHubSettings {
         Source(HUB_SOURCE_SETFILMIZLE, "SetFilmIzle", "Film ve dizi kataloğu"),
         Source(HUB_SOURCE_SINEMACX, "SinemaCX", "Film ve dizi kataloğu"),
         Source(HUB_SOURCE_TIZAM, "TiZam", "Film ve dizi kataloğu"),
-        Source(HUB_SOURCE_WEBDRAMATURKEY, "WebDramaTurkey", "Asya dizileri")
+        Source(HUB_SOURCE_WEBDRAMATURKEY, "WebDramaTurkey", "Asya dizileri"),
+        Source(HUB_SOURCE_XTREAM_IPTV, "Xtream IPTV", "Çoklu profil, M3U, EPG ve canlı TV"),
+        Source(HUB_SOURCE_RADIO, "Canlı Radyo Dinle", "Radyo istasyonları ve müzik türleri")
     )
 
-    fun enabled(key: String): Boolean = getKey<Boolean>(key) ?: true
+    fun enabled(key: String): Boolean = getKey<Boolean>(key)
+        ?: (key != HUB_SOURCE_XTREAM_IPTV && key != HUB_SOURCE_RADIO)
 
     /** True when catalog/search requests should be processed with a smaller concurrency limit. */
     /**
@@ -305,6 +312,51 @@ object NeonHubSettings {
         content.addView(performanceSetting.view, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(context, 12); bottomMargin = dp(context, 3) })
+
+        // IPTV profile and playlist management stays inside NeonHub's own settings.
+        val iptvCard = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(context, 14), dp(context, 12), dp(context, 12), dp(context, 12))
+            background = rounded(raisedCardColor, dp(context, 14).toFloat(), borderColor)
+        }
+        val iptvCopy = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        iptvCopy.addView(TextView(context).apply {
+            text = "IPTV PROFİLLERİ & M3U"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textPrimary)
+        })
+        iptvCopy.addView(TextView(context).apply {
+            text = "Hesaplar, abonelik bilgileri, kendi listelerin ve ana sayfa kategorileri"
+            textSize = 11f
+            setTextColor(textSecondary)
+            setPadding(0, dp(context, 4), dp(context, 8), 0)
+        })
+        iptvCard.addView(iptvCopy)
+        iptvCard.addView(actionButton(
+            context,
+            "YÖNET",
+            backgroundColor,
+            cyan
+        ) {
+            try {
+                XtreamProfileSettings.show(context)
+            } catch (error: Throwable) {
+                Toast.makeText(
+                    context,
+                    "IPTV ayarları açılamadı: ${error.javaClass.simpleName}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }, LinearLayout.LayoutParams(dp(context, 82), dp(context, 44)))
+        content.addView(iptvCard, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(context, 10); bottomMargin = dp(context, 3) })
 
         val sourceHeading = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1146,8 +1198,15 @@ object NeonHubSettings {
     }
 
     private fun probeSource(key: String): SourceProbe {
-        val address = NeonHubController.source(key)?.mainUrl?.trim()
-            ?: return SourceProbe("Kaynak başlatılamadı", red, 2)
+        val address = if (key == HUB_SOURCE_XTREAM_IPTV) {
+            runCatching {
+                XtreamProfileStore.active(XtreamProfileStore.context())?.server
+            }.getOrNull()?.trim()
+                ?: return SourceProbe("Önce IPTV profili ekle", amber, 1)
+        } else {
+            NeonHubController.source(key)?.mainUrl?.trim()
+                ?: return SourceProbe("Kaynak başlatılamadı", red, 2)
+        }
         if (!address.startsWith("https://", ignoreCase = true) &&
             !address.startsWith("http://", ignoreCase = true)
         ) {
