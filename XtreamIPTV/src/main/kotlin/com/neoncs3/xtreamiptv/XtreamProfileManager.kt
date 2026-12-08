@@ -2,6 +2,8 @@ package com.neoncs3.xtreamiptv
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Handler
@@ -464,14 +466,26 @@ internal object XtreamProfileSettings {
                     for (index in 0 until categoryArray.length()) {
                         val item = categoryArray.optJSONObject(index) ?: continue
                         val id = item.optString("category_id")
+                            .ifBlank { item.optString("categoryId") }
                             .ifBlank { item.optString("id") }
                             .trim()
                         val name = item.optString("category_name")
+                            .ifBlank { item.optString("categoryName") }
                             .ifBlank { item.optString("name") }
                             .ifBlank { item.optString("title") }
                             .trim()
                         if (id.isNotBlank() && name.isNotBlank()) categoryNamesById[id] = name
                     }
+                }
+
+                // Populate the UI immediately from the categories endpoint. If the
+                // channel endpoint is temporarily unavailable, users can still manage
+                // the real category names instead of seeing a title with an empty list.
+                categoryNamesById.values.forEach { name ->
+                    categories[XtreamHomeCategoryStore.xtreamKey(name)] = "Canlı TV • $name"
+                }
+                if (categoryNamesById.isNotEmpty()) {
+                    XtreamHomeCategoryStore.rememberXtream(context, profile.id, categoryNamesById.values)
                 }
 
                 val streams = responseArray(
@@ -482,8 +496,20 @@ internal object XtreamProfileSettings {
                 val displayedCategories = LinkedHashSet<String>()
                 for (index in 0 until streams.length()) {
                     val item = streams.optJSONObject(index) ?: continue
-                    val categoryId = item.optString("category_id").trim()
-                    displayedCategories.add(categoryNamesById[categoryId] ?: "Canlı TV")
+                    val categoryId = item.optString("category_id")
+                        .ifBlank { item.optString("categoryId") }
+                        .trim()
+                    val inlineName = item.optString("category_name")
+                        .ifBlank { item.optString("categoryName") }
+                        .ifBlank { item.optString("category_title") }
+                        .ifBlank { item.optString("group-title") }
+                        .ifBlank { item.optString("group") }
+                        .trim()
+                    displayedCategories.add(
+                        categoryNamesById[categoryId]
+                            ?: inlineName.takeIf { it.isNotBlank() }
+                            ?: "Canlı TV"
+                    )
                 }
                 val effectiveNames = displayedCategories.ifEmpty {
                     LinkedHashSet(categoryNamesById.values)
@@ -538,17 +564,22 @@ internal object XtreamProfileSettings {
             val hiddenBefore = XtreamHomeCategoryStore.hidden(context)
             val checkboxes = mutableListOf<CheckBox>()
 
-            // Use an explicit scrollable checkbox layout instead of the
-            // platform multi-choice list: some Android TV themes show the
-            // item count/title but fail to render the list rows.
+            // Build a TV-friendly category list with a separate, high-contrast label.
+            // Keeping the label outside the CheckBox avoids theme-specific compound-button
+            // text rendering issues that can leave the dialog title visible but rows unreadable.
+            fun px(value: Int): Int =
+                (value * context.resources.displayMetrics.density).toInt()
+
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(20, 8, 20, 8)
+                setPadding(px(16), px(8), px(16), px(8))
+                setBackgroundColor(Color.parseColor("#111923"))
             }
             val hint = TextView(context).apply {
                 text = "İşaretli kategoriler ana sayfada görünür. İşaretini kaldırdıkların gizlenir; kanallar silinmez."
                 textSize = 14f
-                setPadding(4, 8, 4, 16)
+                setTextColor(Color.parseColor("#D7E0EA"))
+                setPadding(px(4), px(8), px(4), px(16))
             }
             content.addView(
                 hint,
@@ -558,27 +589,62 @@ internal object XtreamProfileSettings {
                 )
             )
 
-            entries.forEach { entry ->
+            entries.forEachIndexed { index, entry ->
                 val checkbox = CheckBox(context).apply {
-                    text = entry.value
-                    textSize = 16f
+                    text = ""
                     isChecked = entry.key !in hiddenBefore
                     isFocusable = true
                     isClickable = true
-                    setPadding(4, 8, 4, 8)
+                    buttonTintList = ColorStateList.valueOf(Color.parseColor("#F4BF54"))
+                    minWidth = px(48)
+                    minHeight = px(48)
+                    contentDescription = entry.value
                 }
                 checkboxes.add(checkbox)
-                content.addView(
-                    checkbox,
+
+                val label = TextView(context).apply {
+                    text = entry.value
+                    textSize = 16f
+                    setTextColor(Color.parseColor("#F5F7FA"))
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(px(4), px(10), px(8), px(10))
+                    isFocusable = false
+                }
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(px(10), px(3), px(8), px(3))
+                    setBackgroundColor(
+                        if (index % 2 == 0) Color.parseColor("#1A2532")
+                        else Color.parseColor("#202C3A")
+                    )
+                    isFocusable = true
+                    isClickable = true
+                    contentDescription = entry.value
+                    setOnClickListener { checkbox.isChecked = !checkbox.isChecked }
+                }
+                row.addView(
+                    label,
                     LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
                     )
                 )
+                row.addView(
+                    checkbox,
+                    LinearLayout.LayoutParams(px(52), px(52))
+                )
+                val rowParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = px(5) }
+                content.addView(row, rowParams)
             }
 
             val scroll = ScrollView(context).apply {
-                isFillViewport = true
+                isFillViewport = false
+                isScrollbarFadingEnabled = true
                 addView(
                     content,
                     ViewGroup.LayoutParams(
@@ -597,31 +663,48 @@ internal object XtreamProfileSettings {
                 .create()
 
             dialog.setOnShowListener {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                    val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toMutableSet()
-                    keys.forEachIndexed { index, key ->
-                        if (!checkboxes[index].isChecked) hidden.add(key)
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                    setTextColor(Color.parseColor("#F4BF54"))
+                    setOnClickListener {
+                        val currentKeys = keys.toSet()
+                        val hidden = hiddenBefore.filterNot { it in currentKeys }.toMutableSet()
+                        keys.forEachIndexed { index, key ->
+                            if (!checkboxes[index].isChecked) hidden.add(key)
+                        }
+                        XtreamHomeCategoryStore.saveHidden(context, hidden)
+                        Toast.makeText(
+                            context,
+                            "Ana sayfa kategori ayarları kaydedildi.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        dialog.dismiss()
                     }
-                    XtreamHomeCategoryStore.saveHidden(context, hidden)
-                    Toast.makeText(
-                        context,
-                        "Ana sayfa kategori ayarları kaydedildi.",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    dialog.dismiss()
                 }
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                    val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toSet()
-                    XtreamHomeCategoryStore.saveHidden(context, hidden)
-                    checkboxes.forEach { it.isChecked = true }
-                    Toast.makeText(
-                        context,
-                        "Bu listedeki tüm kategoriler gösterilecek.",
-                        Toast.LENGTH_SHORT
-                    ).show()
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).apply {
+                    setTextColor(Color.parseColor("#55D6BE"))
+                    setOnClickListener {
+                        val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toSet()
+                        XtreamHomeCategoryStore.saveHidden(context, hidden)
+                        checkboxes.forEach { it.isChecked = true }
+                        Toast.makeText(
+                            context,
+                            "Bu listedeki tüm kategoriler gösterilecek.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
+                    .setTextColor(Color.parseColor("#A8B3C5"))
             }
             dialog.show()
+            val metrics = context.resources.displayMetrics
+            val maxWidth = px(680)
+            val dialogWidth = (metrics.widthPixels * 0.9f).toInt()
+                .coerceAtMost(maxWidth)
+                .coerceAtLeast(px(280))
+            val dialogHeight = (metrics.heightPixels * 0.82f).toInt()
+                .coerceAtLeast(px(240))
+            dialog.window?.setLayout(dialogWidth, dialogHeight)
         }
     }
 
