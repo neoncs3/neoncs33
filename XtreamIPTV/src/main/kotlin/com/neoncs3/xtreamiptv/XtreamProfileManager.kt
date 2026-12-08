@@ -1347,7 +1347,8 @@ internal object XtreamProfileSettings {
             "Profili sil",
             "Abonelik bilgileri",
             "Bağlantıyı test et",
-            "İlk 5 kanalın yayın adresini kontrol et"
+            "İlk 5 kanalın yayın adresini kontrol et",
+            "Alan adı değişikliğini ara"
         )
 
         AlertDialog.Builder(context)
@@ -1364,6 +1365,7 @@ internal object XtreamProfileSettings {
                     3 -> showAccountInfo(context, profile)
                     4 -> testConnection(context, profile)
                     5 -> testFirstChannels(context, profile)
+                    6 -> detectDomainChange(context, profile)
                 }
             }
             .setNegativeButton("Geri") { _, _ -> show(context) }
@@ -1556,6 +1558,269 @@ internal object XtreamProfileSettings {
                     .show()
             }
         }, "XtreamAccountInfo").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private data class XtreamDomainCandidate(
+        val server: String,
+        val source: String
+    )
+
+    private data class XtreamDomainScanResult(
+        val verifiedServer: String? = null,
+        val source: String = "",
+        val currentServerWorks: Boolean = false,
+        val message: String = ""
+    )
+
+    /**
+     * Converts a redirected player_api.php URL back to its Xtream base URL.
+     * Credentials and query parameters are deliberately discarded.
+     */
+    private fun serverBaseFromApiUrl(raw: String): String? {
+        return runCatching {
+            val uri = URI(raw)
+            val path = uri.path.orEmpty()
+            val suffix = "/player_api.php"
+            if (uri.scheme?.lowercase() !in setOf("http", "https") ||
+                uri.host.isNullOrBlank() ||
+                !path.lowercase().endsWith(suffix)
+            ) return null
+            val basePath = path.dropLast(suffix.length).trimEnd('/')
+            URI(uri.scheme, null, uri.host, uri.port, basePath, null, null)
+                .toASCIIString().trimEnd('/')
+        }.getOrNull()
+    }
+
+    private fun domainHost(raw: String): String =
+        runCatching { URI(raw).host.orEmpty().lowercase(java.util.Locale.ROOT) }
+            .getOrDefault("")
+
+    /**
+     * Verify the candidate with the saved credentials. We only recommend a new
+     * address when its player_api.php endpoint returns a valid Xtream login.
+     */
+    private fun verifyXtreamCandidate(profile: XtreamProfile, candidate: String): String? {
+        val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+            "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
+        val endpoint = candidate.trimEnd('/') + "/player_api.php?" + credentials
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 7000
+            readTimeout = 9000
+            instanceFollowRedirects = true
+            useCaches = false
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept", "application/json, text/plain, */*")
+        }
+        return try {
+            val code = connection.responseCode
+            if (code !in 200..299) return null
+            val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = runCatching { JSONObject(body.removePrefix("\uFEFF")) }.getOrNull() ?: return null
+            val userInfo = root.optJSONObject("user_info") ?: return null
+            val auth = userInfo.opt("auth")?.toString() ?: return null
+            if (auth == "0" || auth.equals("false", true)) return null
+            val status = userInfo.optString("status").lowercase()
+            if (status in setOf("disabled", "expired", "banned", "inactive", "blocked")) return null
+
+            val finalBase = serverBaseFromApiUrl(connection.url.toString()) ?: candidate
+            if (domainHost(finalBase) == domainHost(profile.server)) null else finalBase
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun scanXtreamDomain(profile: XtreamProfile): XtreamDomainScanResult {
+        val inputUri = runCatching { URI(profile.server) }.getOrNull()
+            ?: return XtreamDomainScanResult(message = "Profilin kayıtlı sunucu adresi okunamadı.")
+        val oldHost = inputUri.host.orEmpty().lowercase(java.util.Locale.ROOT)
+        val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+            "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
+        val endpoint = profile.server.trimEnd('/') + "/player_api.php?" + credentials
+        val candidates = linkedMapOf<String, String>()
+        var currentServerWorks = false
+        var responseNote = ""
+
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 9000
+            readTimeout = 12000
+            instanceFollowRedirects = true
+            useCaches = false
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept", "application/json, text/plain, */*")
+        }
+
+        try {
+            val code = connection.responseCode
+            val finalUrl = connection.url.toString()
+            val redirectedBase = serverBaseFromApiUrl(finalUrl)
+            if (redirectedBase != null &&
+                domainHost(redirectedBase).isNotBlank() &&
+                domainHost(redirectedBase) != oldHost
+            ) {
+                candidates[redirectedBase] = "Sunucu HTTP yönlendirmesi"
+            }
+
+            if (code in 200..299) {
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val root = runCatching { JSONObject(body.removePrefix("\uFEFF")) }.getOrNull()
+                val userInfo = root?.optJSONObject("user_info")
+                val auth = userInfo?.opt("auth")?.toString()
+                currentServerWorks = auth != null && auth != "0" && !auth.equals("false", true)
+                if (!currentServerWorks) {
+                    responseNote = "Mevcut adres yanıt verdi ancak Xtream giriş bilgisi doğrulanamadı."
+                }
+
+                val info = root?.optJSONObject("server_info")
+                val serverValue = info?.optString("url").orEmpty().trim()
+                if (serverValue.isNotBlank()) {
+                    val protocol = info?.optString("server_protocol")
+                        ?.lowercase(java.util.Locale.ROOT)
+                        ?.takeIf { it == "http" || it == "https" }
+                        ?: inputUri.scheme.orEmpty()
+                    val advertisedUri = runCatching {
+                        URI(if (serverValue.contains("://")) serverValue else "$protocol://$serverValue")
+                    }.getOrNull()
+                    val advertisedHost = advertisedUri?.host.orEmpty().lowercase(java.util.Locale.ROOT)
+                    if (advertisedUri != null && advertisedHost.isNotBlank() && advertisedHost != oldHost) {
+                        val scheme = advertisedUri.scheme?.takeIf { it in setOf("http", "https") }
+                            ?: protocol.ifBlank { "http" }
+                        val path = advertisedUri.path.orEmpty().trimEnd('/')
+                            .ifBlank { inputUri.path.orEmpty().trimEnd('/') }
+                        val advertisedPort = advertisedUri.port.takeIf { it in 1..65535 }
+                        val httpPort = info?.optString("port")?.toIntOrNull()?.takeIf { it in 1..65535 }
+                        val httpsPort = info?.optString("https_port")?.toIntOrNull()?.takeIf { it in 1..65535 }
+                        val ports = linkedSetOf<Int?>().apply {
+                            if (advertisedPort != null) add(advertisedPort)
+                            add(if (scheme == "https") httpsPort else httpPort)
+                            add(null)
+                        }
+                        val schemes = linkedSetOf(scheme).apply {
+                            add(if (scheme == "https") "http" else "https")
+                        }
+                        schemes.forEach { candidateScheme ->
+                            ports.forEach { candidatePort ->
+                                val candidate = runCatching {
+                                    URI(
+                                        candidateScheme,
+                                        null,
+                                        advertisedUri.host,
+                                        candidatePort ?: -1,
+                                        path,
+                                        null,
+                                        null
+                                    ).toASCIIString().trimEnd('/')
+                                }.getOrNull()
+                                if (!candidate.isNullOrBlank()) {
+                                    candidates.putIfAbsent(candidate, "Xtream server_info alanı")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                responseNote = "Mevcut sunucu HTTP $code yanıtı verdi."
+            }
+        } catch (error: Exception) {
+            responseNote = when (error) {
+                is UnknownHostException -> "Mevcut alan adı DNS üzerinden çözümlenemedi."
+                is SocketTimeoutException -> "Mevcut sunucu zaman aşımına uğradı."
+                is SSLException -> "Mevcut sunucuda HTTPS sertifika hatası var."
+                else -> "Mevcut sunucuya erişilemedi (${error.javaClass.simpleName})."
+            }
+        } finally {
+            connection.disconnect()
+        }
+
+        for ((candidate, source) in candidates) {
+            val verified = verifyXtreamCandidate(profile, candidate)
+            if (!verified.isNullOrBlank()) {
+                return XtreamDomainScanResult(
+                    verifiedServer = verified,
+                    source = source,
+                    currentServerWorks = currentServerWorks,
+                    message = "Yeni alan adı bulundu ve kayıtlı IPTV hesabıyla doğrulandı."
+                )
+            }
+        }
+
+        return if (currentServerWorks) {
+            XtreamDomainScanResult(
+                currentServerWorks = true,
+                message = "Mevcut alan adı çalışıyor. Sunucu farklı bir giriş alan adı bildirmedi."
+            )
+        } else {
+            XtreamDomainScanResult(
+                currentServerWorks = false,
+                message = (responseNote.ifBlank { "Yeni alan adı bilgisi alınamadı." }) +
+                    "\n\nSunucu tamamen kapalıysa yeni adresi eski sunucudan öğrenmek mümkün olmayabilir. " +
+                    "Bu durumda sağlayıcının yeni Xtream adresini paylaşması gerekir. Yanlış adres tahmini yapılmadı."
+            )
+        }
+    }
+
+    private fun detectDomainChange(context: Context, profile: XtreamProfile) {
+        Toast.makeText(
+            context,
+            "${profile.name}: yönlendirme ve yeni Xtream alan adı kontrol ediliyor...",
+            Toast.LENGTH_LONG
+        ).show()
+        Thread({
+            val result = runCatching { scanXtreamDomain(profile) }.getOrElse { error ->
+                XtreamDomainScanResult(
+                    message = error.message ?: "Alan adı kontrolü tamamlanamadı."
+                )
+            }
+            Handler(Looper.getMainLooper()).post {
+                val newServer = result.verifiedServer
+                if (!newServer.isNullOrBlank()) {
+                    AlertDialog.Builder(context)
+                        .setTitle("Yeni Xtream alan adı bulundu")
+                        .setMessage(
+                            "Profil: ${profile.name}\n" +
+                                "Eski adres: ${profile.server}\n" +
+                                "Yeni adres: ${newServer}\n\n" +
+                                "Kaynak: ${result.source}\n" +
+                                "Kayıtlı kullanıcı bilgileri yeni adreste doğrulandı.\n\n" +
+                                "Profili güncellemek için onay ver. Mevcut kullanıcı adı, şifre ve EPG adresi korunur."
+                        )
+                        .setPositiveButton("Profili güncelle") { _, _ ->
+                            val updated = profile.copy(server = newServer)
+                            val profiles = XtreamProfileStore.all(context).map {
+                                if (it.id == profile.id) updated else it
+                            }
+                            XtreamProfileStore.save(context, profiles)
+                            Toast.makeText(context, "Xtream sunucu adresi güncellendi.", Toast.LENGTH_LONG).show()
+                            showProfileActions(context, updated)
+                        }
+                        .setNeutralButton("Adresi kopyala") { _, _ ->
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Xtream sunucu adresi", newServer))
+                            Toast.makeText(context, "Yeni adres panoya kopyalandı.", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("Şimdi değil", null)
+                        .show()
+                } else {
+                    AlertDialog.Builder(context)
+                        .setTitle("Xtream alan adı kontrolü")
+                        .setMessage(result.message)
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                }
+            }
+        }, "XtreamDomainChangeScan").apply {
             isDaemon = true
             start()
         }
