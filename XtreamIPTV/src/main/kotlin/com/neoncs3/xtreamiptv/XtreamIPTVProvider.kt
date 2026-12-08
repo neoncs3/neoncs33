@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.net.UnknownHostException
 import java.net.SocketTimeoutException
