@@ -20,6 +20,11 @@ import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+private fun isRemoteLogoUrl(value: String): Boolean = runCatching {
+    val uri = URI(value.trim())
+    (uri.scheme.equals("http", true) || uri.scheme.equals("https", true)) && !uri.host.isNullOrBlank()
+}.getOrDefault(false)
+
 internal data class XtreamSmartFavorite(
     val key: String,
     val kind: String,
