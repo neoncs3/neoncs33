@@ -233,6 +233,7 @@ class XtreamIPTVProvider : MainAPI() {
         val keys = when (action) {
             "get_live_categories" -> listOf("categories", "data", "results", "result", "items")
             "get_live_streams" -> listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
+            "get_short_epg" -> listOf("epg_listings", "epg", "listings", "programmes", "programs", "data", "results", "result", "items")
             else -> listOf("data", "results", "result", "items")
         }
 
@@ -261,6 +262,135 @@ class XtreamIPTVProvider : MainAPI() {
             message.takeIf { it.isNotBlank() }
                 ?: "IPTV sunucusu $action için liste döndürmedi. Gelen yanıt biçimi desteklenmiyor."
         )
+    }
+
+    private fun decodeEpgText(raw: String): String {
+        val value = raw.trim()
+        if (value.isBlank()) return ""
+
+        val decoded = listOf(Base64.DEFAULT, Base64.URL_SAFE)
+            .mapNotNull { flag ->
+                runCatching {
+                    String(Base64.decode(value, flag), Charsets.UTF_8).trim()
+                }.getOrNull()
+            }
+            .firstOrNull { candidate ->
+                candidate.isNotBlank() && candidate.any { it.isLetterOrDigit() } &&
+                    candidate.count { it.code in 32..126 || it == '\n' || it == '\r' || it == '\t' }
+                        .toDouble() / candidate.length.coerceAtLeast(1) >= 0.92
+            }
+
+        return decoded ?: value
+    }
+
+    private fun epgTimestamp(item: JSONObject, vararg keys: String): Long? {
+        val raw = jsonText(item, *keys)
+        if (raw.isBlank()) return null
+
+        raw.toLongOrNull()?.let { value ->
+            return when {
+                value >= 100_000_000_000L -> value / 1000L
+                value > 0L -> value
+                else -> null
+            }
+        }
+
+        val patterns = listOf(
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX"
+        )
+        for (pattern in patterns) {
+            val parsed = runCatching {
+                java.text.SimpleDateFormat(pattern, java.util.Locale.US).apply {
+                    isLenient = false
+                }.parse(raw)?.time?.div(1000L)
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private suspend fun shortEpgPlot(profile: XtreamProfile, streamId: String): String? {
+        val listings = runCatching {
+            apiArray(
+                profile,
+                "get_short_epg",
+                mapOf("stream_id" to streamId, "limit" to "8")
+            )
+        }.getOrNull() ?: return null
+
+        data class Program(
+            val title: String,
+            val description: String,
+            val start: Long?,
+            val end: Long?,
+            val nowPlaying: Boolean
+        )
+
+        val now = System.currentTimeMillis() / 1000L
+        val programs = buildList {
+            for (index in 0 until listings.length()) {
+                val item = listings.optJSONObject(index) ?: continue
+                val title = decodeEpgText(jsonText(item, "title", "name", "program_title"))
+                if (title.isBlank()) continue
+                val description = decodeEpgText(
+                    jsonText(item, "description", "desc", "program_description")
+                )
+                val start = epgTimestamp(
+                    item, "start_timestamp", "start", "start_time", "begin"
+                )
+                val end = epgTimestamp(
+                    item, "stop_timestamp", "end_timestamp", "end", "stop", "end_time"
+                )
+                val nowPlaying = item.optBoolean("now_playing", false) ||
+                    item.optString("now_playing").equals("1", true) ||
+                    item.optString("is_now").equals("true", true)
+                add(Program(title, description, start, end, nowPlaying))
+            }
+        }.sortedBy { it.start ?: Long.MAX_VALUE }
+
+        if (programs.isEmpty()) return null
+
+        val active = programs.firstOrNull { program ->
+            (program.start != null && program.end != null &&
+                now >= program.start && now < program.end) || program.nowPlaying
+        }
+        val upcoming = programs.filter { program ->
+            program !== active && (program.start == null || program.start > now)
+        }.take(4)
+        val selected = (listOfNotNull(active) + upcoming).take(5)
+        if (selected.isEmpty()) return null
+
+        fun timeLabel(timestamp: Long?): String =
+            timestamp?.let {
+                java.text.SimpleDateFormat("HH:mm", java.util.Locale("tr", "TR"))
+                    .format(java.util.Date(it * 1000L))
+            }.orEmpty()
+
+        return buildString {
+            append("YAYIN AKIŞI")
+            selected.forEachIndexed { index, program ->
+                append("\n\n")
+                val status = when {
+                    program === active -> "ŞU AN"
+                    index == 0 || program.start != null -> "SIRADAKİ"
+                    else -> "PROGRAM"
+                }
+                append(status)
+                val startLabel = timeLabel(program.start)
+                val endLabel = timeLabel(program.end)
+                if (startLabel.isNotBlank()) {
+                    append(" • ").append(startLabel)
+                    if (endLabel.isNotBlank()) append("–").append(endLabel)
+                }
+                append("\n").append(program.title)
+                if (program.description.isNotBlank()) {
+                    append("\n").append(program.description.take(420))
+                }
+            }
+        }
     }
 
     private suspend fun apiArray(
@@ -575,15 +705,20 @@ class XtreamIPTVProvider : MainAPI() {
             ?: throw ErrorLoadingException(
                 "Kanal bağlantısı bulunamadı. Canlı TV listesini yenileyip kanalı tekrar aç."
             )
-        if (route.kind == "live") {
-            XtreamProfileStore.byId(appContext, route.profileId)
+        val programGuide = if (route.kind == "live") {
+            val profile = XtreamProfileStore.byId(appContext, route.profileId)
                 ?: throw ErrorLoadingException("Bu kanalın bağlı olduğu IPTV profili silinmiş.")
+            // EPG is optional: a provider without programme data must still play normally.
+            runCatching { shortEpgPlot(profile, route.id) }.getOrNull()
         } else if (route.kind != "m3u") {
             throw ErrorLoadingException("Desteklenmeyen kanal türü.")
+        } else {
+            null
         }
 
         return newLiveStreamLoadResponse(route.title, url, encodeRoute(route)) {
             posterUrl = route.poster.takeIf { it.isNotBlank() }
+            plot = programGuide
         }
     }
 
