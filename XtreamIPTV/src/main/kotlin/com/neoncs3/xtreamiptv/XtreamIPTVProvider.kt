@@ -823,6 +823,33 @@ class XtreamIPTVProvider : MainAPI() {
         }
     }
 
+    private fun createRecentResponse(recent: XtreamRecentChannel): SearchResponse? {
+        if (recent.kind == "m3u") {
+            val channel = XtreamM3uStore.all(appContext)
+                .firstOrNull { it.id == recent.m3uChannelId } ?: return null
+            return createManualM3uResponse(channel)
+        }
+
+        if (recent.streamId.isBlank()) return null
+        val profile = XtreamProfileStore.byId(appContext, recent.profileId) ?: return null
+        val poster = recent.poster.takeIf { it.isNotBlank() }
+            ?: fallbackPosterUrl(recent.name, "Son İzlenenler")
+        val lookupUrl = routeLookupUrl(profile, recent.streamId, recent.extension)
+        routeCache[lookupUrl] = Route(
+            profileId = profile.id,
+            kind = "live",
+            id = recent.streamId,
+            extension = recent.extension,
+            title = recent.name,
+            poster = poster,
+            directSource = recent.directSource,
+            epgId = recent.epgId
+        )
+        return newLiveSearchResponse(recent.name, lookupUrl, TvType.Live) {
+            posterUrl = poster
+        }
+    }
+
     private fun diagnosticPage(message: String): HomePageResponse {
         val shortMessage = message.replace(Regex("\\s+"), " ").take(150)
         val item = newLiveSearchResponse(
@@ -941,6 +968,12 @@ class XtreamIPTVProvider : MainAPI() {
                 TvType.Live
             )
             rows.add(0, HomePageList("Xtream Profil Durumu", listOf(errorItem), false))
+        }
+
+        val recentItems = XtreamRecentChannelStore.all(appContext)
+            .mapNotNull(::createRecentResponse)
+        if (page <= 1 && recentItems.isNotEmpty()) {
+            rows.add(0, HomePageList("⏱ Son İzlenen 10 Kanal", recentItems, false))
         }
 
         val favoriteItems = XtreamSmartChannelStore.all(appContext)
@@ -1069,6 +1102,18 @@ class XtreamIPTVProvider : MainAPI() {
                         }
                     )
                 }
+            XtreamRecentChannelStore.record(
+                appContext,
+                XtreamRecentChannel(
+                    key = "m3u:" + route.id,
+                    kind = "m3u",
+                    name = route.title,
+                    poster = route.poster,
+                    extension = route.extension,
+                    directSource = route.directSource,
+                    m3uChannelId = route.id
+                )
+            )
             return true
         }
 
@@ -1162,6 +1207,20 @@ class XtreamIPTVProvider : MainAPI() {
                     }
                 )
             }
+        XtreamRecentChannelStore.record(
+            appContext,
+            XtreamRecentChannel(
+                key = "live:" + route.profileId + ":" + route.id,
+                kind = "live",
+                name = route.title,
+                poster = route.poster,
+                profileId = route.profileId,
+                streamId = route.id,
+                extension = route.extension,
+                directSource = route.directSource,
+                epgId = route.epgId
+            )
+        )
         return urls.isNotEmpty()
     }
 }
