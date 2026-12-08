@@ -1711,15 +1711,17 @@ internal object XtreamProfileSettings {
             .setTitle("M3U Liste İşlemleri")
             .setItems(
                 arrayOf(
+                    "Kayıtlı M3U listelerini yönet",
+                    "İnternet adresinden yeni liste ekle",
                     "Panodan M3U içe aktar",
-                    "İnternet adresinden M3U içe aktar",
                     "M3U listesini panoya kopyala"
                 )
             ) { _, index ->
                 when (index) {
-                    0 -> importM3uFromClipboard(context)
-                    1 -> importM3uFromUrl(context)
-                    2 -> copyM3uToClipboard(context)
+                    0 -> showM3uLists(context)
+                    1 -> showM3uPlaylistEditor(context, null)
+                    2 -> importM3uFromClipboard(context)
+                    3 -> copyM3uToClipboard(context)
                 }
             }
             .setNegativeButton("Geri") { _, _ -> showM3uManager(context) }
@@ -1756,74 +1758,191 @@ internal object XtreamProfileSettings {
         }
     }
 
-    private fun importM3uFromUrl(context: Context) {
-        val field = EditText(context).apply {
+    private fun showM3uLists(context: Context) {
+        val playlists = XtreamM3uPlaylistStore.all(context)
+        val labels = playlists.map { playlist ->
+            val lastSync = if (playlist.lastSyncedAt > 0L) {
+                SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale("tr", "TR"))
+                    .format(Date(playlist.lastSyncedAt))
+            } else {
+                "Henüz güncellenmedi"
+            }
+            "${playlist.name}  •  ${playlist.channelCount} kanal  •  ${lastSync}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(context)
+            .setTitle("Kayıtlı M3U Listeleri • ${playlists.size}")
+            .setItems(labels) { _, index ->
+                playlists.getOrNull(index)?.let { showM3uPlaylistActions(context, it) }
+            }
+            .setPositiveButton("Yeni Liste") { _, _ -> showM3uPlaylistEditor(context, null) }
+            .setNeutralButton("Tümünü Güncelle") { _, _ -> syncAllM3uPlaylists(context) }
+            .setNegativeButton("Geri") { _, _ -> showM3uImportExport(context) }
+            .show()
+    }
+
+    private fun showM3uPlaylistActions(context: Context, playlist: XtreamM3uPlaylist) {
+        val lastSync = if (playlist.lastSyncedAt > 0L) {
+            SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale("tr", "TR"))
+                .format(Date(playlist.lastSyncedAt))
+        } else {
+            "Henüz güncellenmedi"
+        }
+        AlertDialog.Builder(context)
+            .setTitle(playlist.name)
+            .setMessage(
+                "Adres: ${playlist.url}\\n" +
+                    "Kanallar: ${playlist.channelCount}\\n" +
+                    "Son güncelleme: $lastSync"
+            )
+            .setItems(arrayOf("Şimdi güncelle", "Liste adını / adresini düzenle", "Listeyi sil")) { _, index ->
+                when (index) {
+                    0 -> syncM3uPlaylist(context, playlist)
+                    1 -> showM3uPlaylistEditor(context, playlist)
+                    2 -> AlertDialog.Builder(context)
+                        .setTitle("M3U listesi silinsin mi?")
+                        .setMessage(
+                            "‘${playlist.name}’ listesine ait ${playlist.channelCount} kanal silinecek. " +
+                                "Elle eklediğin kanallar ve diğer listeler korunacak."
+                        )
+                        .setPositiveButton("Sil") { _, _ ->
+                            XtreamM3uStore.deletePlaylist(context, playlist.id)
+                            Toast.makeText(context, "M3U listesi ve ona ait kanallar silindi.", Toast.LENGTH_LONG).show()
+                            showM3uLists(context)
+                        }
+                        .setNegativeButton("Vazgeç", null)
+                        .show()
+                }
+            }
+            .setNegativeButton("Geri") { _, _ -> showM3uLists(context) }
+            .show()
+    }
+
+    private fun downloadM3uText(url: String): String {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 10000
+            readTimeout = 20000
+            instanceFollowRedirects = true
+            useCaches = false
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept", "application/vnd.apple.mpegurl,audio/x-mpegurl,text/plain,*/*")
+        }
+        return try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                throw IllegalStateException("M3U sunucusu HTTP $code yanıtı verdi.")
+            }
+            val size = connection.getHeaderFieldLong("Content-Length", -1L)
+            if (size > 2_000_000L) throw IllegalStateException("M3U dosyası 2 MB sınırını aşıyor.")
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val builder = StringBuilder()
+                val buffer = CharArray(8192)
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    if (builder.length + count > 2_000_000) {
+                        throw IllegalStateException("M3U dosyası 2 MB sınırını aşıyor.")
+                    }
+                    builder.append(buffer, 0, count)
+                }
+                builder.toString()
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun showM3uPlaylistEditor(context: Context, existing: XtreamM3uPlaylist?) {
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        val nameField = EditText(context).apply {
+            hint = "Liste adı (ör. Spor / Yerli Kanallar)"
+            setText(existing?.name.orEmpty())
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setSingleLine(true)
+        }
+        val urlField = EditText(context).apply {
             hint = "https://ornek.com/playlist.m3u"
+            setText(existing?.url.orEmpty())
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine(true)
         }
+        content.addView(nameField)
+        content.addView(urlField)
         AlertDialog.Builder(context)
-            .setTitle("M3U İnternet Adresi")
-            .setView(field)
-            .setPositiveButton("Listeyi Al") { _, _ ->
-                val url = field.text.toString().trim()
+            .setTitle(if (existing == null) "M3U Listesi Ekle" else "M3U Listesini Düzenle")
+            .setView(content)
+            .setPositiveButton(if (existing == null) "Listeyi Ekle" else "Kaydet ve Güncelle") { _, _ ->
+                val name = nameField.text.toString().trim()
+                val url = urlField.text.toString().trim()
                 val uri = runCatching { URI(url) }.getOrNull()
-                if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
-                    Toast.makeText(context, "Geçerli bir http:// veya https:// adresi gir.", Toast.LENGTH_LONG).show()
+                if (name.isBlank() || name.length > 80) {
+                    Toast.makeText(context, "1–80 karakter arasında liste adı gir.", Toast.LENGTH_LONG).show()
                     return@setPositiveButton
                 }
-                Toast.makeText(context, "M3U listesi indiriliyor...", Toast.LENGTH_SHORT).show()
+                if (url.length > 2000 || uri == null ||
+                    uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()
+                ) {
+                    Toast.makeText(context, "Geçerli bir http:// veya https:// M3U adresi gir.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (existing == null && XtreamM3uPlaylistStore.all(context).size >= 30) {
+                    Toast.makeText(context, "En fazla 30 kayıtlı M3U listesi ekleyebilirsin.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val candidate = XtreamM3uPlaylist(
+                    id = existing?.id ?: UUID.randomUUID().toString(),
+                    name = name,
+                    url = url,
+                    lastSyncedAt = existing?.lastSyncedAt ?: 0L,
+                    channelCount = existing?.channelCount ?: 0
+                )
+                Toast.makeText(context, "M3U listesi indiriliyor ve kaydediliyor...", Toast.LENGTH_SHORT).show()
                 Thread({
                     val result = try {
-                        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "GET"
-                            connectTimeout = 10000
-                            readTimeout = 20000
-                            instanceFollowRedirects = true
-                            useCaches = false
-                            setRequestProperty(
-                                "User-Agent",
-                                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+                        val body = downloadM3uText(candidate.url)
+                        val summary = XtreamM3uStore.importPlaylistText(
+                            context, body, candidate.id, candidate.name
+                        )
+                        XtreamM3uPlaylistStore.upsert(
+                            context,
+                            candidate.copy(
+                                lastSyncedAt = System.currentTimeMillis(),
+                                channelCount = summary.added
                             )
-                            setRequestProperty("Accept", "application/vnd.apple.mpegurl,audio/x-mpegurl,text/plain,*/*")
-                        }
-                        val body = try {
-                            val code = connection.responseCode
-                            if (code !in 200..299) throw IllegalStateException("M3U sunucusu HTTP $code yanıtı verdi.")
-                            val size = connection.getHeaderFieldLong("Content-Length", -1L)
-                            if (size > 2_000_000L) throw IllegalStateException("M3U dosyası 2 MB sınırını aşıyor.")
-                            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                                val builder = StringBuilder()
-                                val buffer = CharArray(8192)
-                                while (true) {
-                                    val count = reader.read(buffer)
-                                    if (count < 0) break
-                                    if (builder.length + count > 2_000_000) {
-                                        throw IllegalStateException("M3U dosyası 2 MB sınırını aşıyor.")
-                                    }
-                                    builder.append(buffer, 0, count)
-                                }
-                                builder.toString()
-                            }
-                        } finally {
-                            connection.disconnect()
-                        }
-                        XtreamM3uStore.importText(context, body)
+                        )
+                        summary
                     } catch (error: Exception) {
                         error
                     }
                     Handler(Looper.getMainLooper()).post {
                         if (result is XtreamM3uStore.ImportSummary) {
-                            showM3uImportResult(context, result)
+                            AlertDialog.Builder(context)
+                                .setTitle(if (existing == null) "M3U Listesi Eklendi" else "M3U Listesi Güncellendi")
+                                .setMessage(
+                                    "Liste: $name\\n" +
+                                        "Güncel kanallar: ${result.added}\\n" +
+                                        "Diğer listelerde zaten bulunan: ${result.duplicates}\\n" +
+                                        "Geçersiz / atlanan: ${result.invalid}\\n\\n" +
+                                        "Yalnızca bu listeye ait kanallar yenilendi. Elle eklediğin kanallar ve diğer M3U listeleri korundu."
+                                )
+                                .setPositiveButton("Tamam") { _, _ -> showM3uLists(context) }
+                                .show()
                         } else {
                             Toast.makeText(
                                 context,
-                                (result as? Exception)?.message ?: "M3U listesi indirilemedi.",
+                                (result as? Exception)?.message ?: "M3U listesi eklenemedi.",
                                 Toast.LENGTH_LONG
                             ).show()
                         }
                     }
-                }, "XtreamM3uImport").apply {
+                }, "XtreamM3uPlaylistSave").apply {
                     isDaemon = true
                     start()
                 }
@@ -1832,6 +1951,100 @@ internal object XtreamProfileSettings {
             .show()
     }
 
+    private fun syncM3uPlaylist(context: Context, playlist: XtreamM3uPlaylist) {
+        Toast.makeText(context, "${playlist.name} güncelleniyor...", Toast.LENGTH_SHORT).show()
+        Thread({
+            val result = try {
+                val body = downloadM3uText(playlist.url)
+                val summary = XtreamM3uStore.importPlaylistText(
+                    context, body, playlist.id, playlist.name
+                )
+                XtreamM3uPlaylistStore.upsert(
+                    context,
+                    playlist.copy(
+                        lastSyncedAt = System.currentTimeMillis(),
+                        channelCount = summary.added
+                    )
+                )
+                summary
+            } catch (error: Exception) {
+                error
+            }
+            Handler(Looper.getMainLooper()).post {
+                if (result is XtreamM3uStore.ImportSummary) {
+                    AlertDialog.Builder(context)
+                        .setTitle("M3U Güncelleme Tamamlandı")
+                        .setMessage(
+                            "Liste: ${playlist.name}\\n" +
+                                "Güncel kanal: ${result.added}\\n" +
+                                "Diğer listelerde bulunan tekrarlar: ${result.duplicates}\\n" +
+                                "Geçersiz / atlanan: ${result.invalid}"
+                        )
+                        .setPositiveButton("Tamam") { _, _ -> showM3uLists(context) }
+                        .show()
+                } else {
+                    AlertDialog.Builder(context)
+                        .setTitle("M3U Güncellenemedi")
+                        .setMessage(
+                            (result as? Exception)?.message ?: "Liste indirilemedi. Önceki kanallar korunmuştur."
+                        )
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                }
+            }
+        }, "XtreamM3uPlaylistSync").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun syncAllM3uPlaylists(context: Context) {
+        val playlists = XtreamM3uPlaylistStore.all(context)
+        if (playlists.isEmpty()) {
+            Toast.makeText(context, "Güncellenecek kayıtlı M3U listesi yok.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(context, "${playlists.size} M3U listesi sırayla güncelleniyor...", Toast.LENGTH_LONG).show()
+        Thread({
+            var updated = 0
+            val failures = mutableListOf<String>()
+            playlists.forEach { playlist ->
+                try {
+                    val body = downloadM3uText(playlist.url)
+                    val summary = XtreamM3uStore.importPlaylistText(
+                        context, body, playlist.id, playlist.name
+                    )
+                    XtreamM3uPlaylistStore.upsert(
+                        context,
+                        playlist.copy(
+                            lastSyncedAt = System.currentTimeMillis(),
+                            channelCount = summary.added
+                        )
+                    )
+                    updated++
+                } catch (error: Exception) {
+                    failures.add("${playlist.name}: ${error.message ?: "güncellenemedi"}")
+                }
+            }
+            Handler(Looper.getMainLooper()).post {
+                val message = buildString {
+                    append("Başarılı: ").append(updated).append(" / ").append(playlists.size)
+                    if (failures.isNotEmpty()) {
+                        append("\\n\\nGüncellenemeyenler:\\n")
+                        append(failures.joinToString("\\n"))
+                    }
+                }
+                AlertDialog.Builder(context)
+                    .setTitle("M3U Listeleri Güncelleme")
+                    .setMessage(message)
+                    .setPositiveButton("Tamam") { _, _ -> showM3uLists(context) }
+                    .show()
+            }
+        }, "XtreamM3uPlaylistSyncAll").apply {
+            isDaemon = true
+            start()
+        }
+    }
     private fun copyM3uToClipboard(context: Context) {
         val channels = XtreamM3uStore.all(context)
         if (channels.isEmpty()) {
