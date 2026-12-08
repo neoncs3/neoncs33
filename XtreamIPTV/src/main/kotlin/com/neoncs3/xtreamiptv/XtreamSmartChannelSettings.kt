@@ -729,9 +729,15 @@ internal object XtreamSmartChannelSettings {
         val originalPattern = Regex("\"ou\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"")
         val titlePattern = Regex("\"pt\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
         val pagePattern = Regex("\"ru\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
-        val nameTokens = channelName.lowercase(Locale.ROOT)
+        val rawNameTokens = channelName.lowercase(Locale.ROOT)
             .split(Regex("[^\\p{L}\\p{N}]+"))
-            .filter { it.length > 1 && it !in setOf("tv", "hd", "uhd", "kanal", "channel", "logo", "resmi", "png") }
+            .filter { it.isNotBlank() }
+        val nameTokens = rawNameTokens.filter {
+            it.length > 1 && it !in setOf("tv", "hd", "uhd", "kanal", "channel", "logo", "resmi", "png")
+        }.ifEmpty {
+            // Preserve short official brands such as "Kanal D" and "TV 8".
+            rawNameTokens.lastOrNull()?.let(::listOf).orEmpty()
+        }
 
         val candidates = mutableListOf<GoogleImageCandidate>()
         val seen = HashSet<String>()
@@ -765,11 +771,14 @@ internal object XtreamSmartChannelSettings {
             val title = nearestGoogleField(titlePattern, resultContext, relativePosition)
             val sourcePage = nearestGoogleField(pagePattern, resultContext, relativePosition)
                 .let(::decodeGoogleValue)
-            val searchable = (
+            val searchableTokens = (
                 title + " " + uri.path.orEmpty() + " " +
                     runCatching { URI(sourcePage).path.orEmpty() }.getOrDefault("")
                 ).lowercase(Locale.ROOT)
-            val matchedWords = nameTokens.count { token -> searchable.contains(token) }
+                .split(Regex("[^\\p{L}\\p{N}]+"))
+                .filter { it.isNotBlank() }
+                .toSet()
+            val matchedWords = nameTokens.count { token -> token in searchableTokens }
             val requiredWords = when {
                 nameTokens.isEmpty() -> 1
                 nameTokens.size <= 2 -> nameTokens.size
