@@ -1325,12 +1325,12 @@ internal object XtreamProfileSettings {
         Toast.makeText(context, "Abonelik ve içerik istatistikleri alınıyor...", Toast.LENGTH_SHORT).show()
         Thread({
             val result = try {
-                val credentials = "username=\${URLEncoder.encode(profile.username, "UTF-8")}" +
-                    "&password=\${URLEncoder.encode(profile.password, "UTF-8")}"
+                val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
 
                 fun request(action: String? = null): String {
                     val actionQuery = action?.let {
-                        "&action=\${URLEncoder.encode(it, "UTF-8")}"
+                        "&action=${URLEncoder.encode(it, "UTF-8")}"
                     }.orEmpty()
                     val endpoint = profile.server.trimEnd('/') + "/player_api.php?$credentials$actionQuery"
                     val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -1494,12 +1494,12 @@ internal object XtreamProfileSettings {
             } catch (_: IOException) {
                 "Sunucuya ağ bağlantısı kurulamadı."
             } catch (error: Exception) {
-                "Abonelik bilgileri alınamadı (\${error.javaClass.simpleName})."
+                "Abonelik bilgileri alınamadı (${error.javaClass.simpleName})."
             }
 
             Handler(Looper.getMainLooper()).post {
                 AlertDialog.Builder(context)
-                    .setTitle("Abonelik ve İstatistikler • \${profile.name}")
+                    .setTitle("Abonelik ve İstatistikler • ${profile.name}")
                     .setMessage(result + "\n\nNot: Bağlantı limiti, aynı anda açılabilen yayın sayısını belirtir.")
                     .setPositiveButton("Tamam", null)
                     .show()
