@@ -1322,64 +1322,145 @@ internal object XtreamProfileSettings {
 
 
     private fun showAccountInfo(context: Context, profile: XtreamProfile) {
-        Toast.makeText(context, "Abonelik bilgileri sunucudan alınıyor...", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "Abonelik ve içerik istatistikleri alınıyor...", Toast.LENGTH_SHORT).show()
         Thread({
             val result = try {
-                val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
-                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
-                val endpoint = profile.server.trimEnd('/') + "/player_api.php?$credentials"
-                val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 10000
-                    readTimeout = 15000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-                    setRequestProperty("Accept", "application/json, text/plain, */*")
-                }
+                val credentials = "username=\${URLEncoder.encode(profile.username, "UTF-8")}" +
+                    "&password=\${URLEncoder.encode(profile.password, "UTF-8")}"
 
-                val body = try {
-                    val code = connection.responseCode
-                    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                    val responseBody = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                    if (code !in 200..299) {
-                        throw IllegalStateException("IPTV sunucusu HTTP $code yanıtı verdi.")
+                fun request(action: String? = null): String {
+                    val actionQuery = action?.let {
+                        "&action=\${URLEncoder.encode(it, "UTF-8")}"
+                    }.orEmpty()
+                    val endpoint = profile.server.trimEnd('/') + "/player_api.php?$credentials$actionQuery"
+                    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 10000
+                        readTimeout = 15000
+                        instanceFollowRedirects = true
+                        useCaches = false
+                        setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+                        )
+                        setRequestProperty("Accept", "application/json, text/plain, */*")
                     }
-                    responseBody
-                } finally {
-                    connection.disconnect()
+
+                    try {
+                        val code = connection.responseCode
+                        if (code !in 200..299) {
+                            throw IllegalStateException(
+                                (action ?: "Hesap bilgisi") + " HTTP $code yanıtı verdi."
+                            )
+                        }
+                        val size = connection.getHeaderFieldLong("Content-Length", -1L)
+                        if (size > 12L * 1024L * 1024L) {
+                            throw IllegalStateException("İstatistik yanıtı 12 MB sınırını aşıyor.")
+                        }
+                        connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                            val builder = StringBuilder()
+                            val buffer = CharArray(8192)
+                            while (true) {
+                                val count = reader.read(buffer)
+                                if (count < 0) break
+                                if (builder.length + count > 12 * 1024 * 1024) {
+                                    throw IllegalStateException("İstatistik yanıtı 12 MB sınırını aşıyor.")
+                                }
+                                builder.append(buffer, 0, count)
+                            }
+                            builder.toString().removePrefix("\uFEFF")
+                        }
+                    } finally {
+                        connection.disconnect()
+                    }
                 }
 
-                val root = runCatching { JSONObject(body.removePrefix("\uFEFF")) }.getOrElse {
+                val root = runCatching { JSONObject(request()) }.getOrElse {
                     throw IllegalStateException("Sunucu abonelik bilgilerini JSON biçiminde göndermedi.")
                 }
                 val info = root.optJSONObject("user_info")
-                    ?: throw IllegalStateException("Sunucu user_info alanını göndermedi. Bu sağlayıcı abonelik ayrıntılarını desteklemiyor olabilir.")
+                    ?: throw IllegalStateException(
+                        "Sunucu user_info alanını göndermedi. Bu sağlayıcı abonelik ayrıntılarını desteklemiyor olabilir."
+                    )
 
                 fun field(name: String): String {
                     val value = info.opt(name)
                     return if (value == null || value === JSONObject.NULL) "" else value.toString().trim()
                 }
 
+                fun countFromResponse(raw: String, kind: String): String {
+                    val keys = when (kind) {
+                        "live" -> listOf("streams", "live_streams", "channels", "items", "data", "results", "result")
+                        "movie" -> listOf("movies", "vod_streams", "streams", "items", "data", "results", "result")
+                        else -> listOf("series", "items", "data", "results", "result")
+                    }
+                    runCatching { JSONArray(raw) }.getOrNull()?.let { return it.length().toString() }
+                    val rootObject = runCatching { JSONObject(raw) }.getOrNull()
+                        ?: return "Desteklenmiyor"
+                    val containers = mutableListOf<JSONObject>()
+                    containers.add(rootObject)
+                    listOf("data", "result", "response").forEach { key ->
+                        rootObject.optJSONObject(key)?.let(containers::add)
+                    }
+                    for (container in containers) {
+                        for (key in keys) {
+                            container.optJSONArray(key)?.let { return it.length().toString() }
+                        }
+                        for (key in listOf("total_count", "total", "count", "total_items")) {
+                            val value = container.opt(key)
+                            if (value is Number) return value.toLong().coerceAtLeast(0L).toString()
+                            if (value is String) value.toLongOrNull()?.let {
+                                return it.coerceAtLeast(0L).toString()
+                            }
+                        }
+                    }
+                    return "Desteklenmiyor"
+                }
+
                 val auth = field("auth")
                 val status = field("status").ifBlank {
                     if (auth == "0" || auth.equals("false", true)) "Giriş reddedildi" else "Belirtilmiyor"
                 }
+
                 val expirationRaw = field("exp_date")
+                val expirationValue = expirationRaw.toLongOrNull()
+                val expirationMillis = expirationValue?.takeIf { it > 0L }?.let {
+                    if (it >= 100000000000L) it else it * 1000L
+                }
                 val expiration = when {
                     expirationRaw.isBlank() || expirationRaw.equals("null", true) ->
-                        "Süresiz / sunucu tarih bildirmedi"
-                    expirationRaw.toLongOrNull() == 0L ->
+                        "Sunucu tarih bildirmedi"
+                    expirationValue == 0L ->
                         "Tarih tanımlanmamış (sunucu 0 döndürdü)"
-                    expirationRaw.toLongOrNull() != null -> {
-                        val timestamp = expirationRaw.toLong()
-                        val millis = if (timestamp >= 100000000000L) timestamp else timestamp * 1000L
+                    expirationMillis != null ->
                         runCatching {
                             SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale("tr", "TR"))
-                                .format(Date(millis))
+                                .format(Date(expirationMillis))
                         }.getOrDefault(expirationRaw)
-                    }
                     else -> expirationRaw
                 }
+                val remainingDays = when {
+                    expirationRaw.isBlank() || expirationRaw.equals("null", true) || expirationValue == 0L ->
+                        "Belirtilmiyor"
+                    expirationMillis == null -> "Hesaplanamadı"
+                    expirationMillis <= System.currentTimeMillis() -> "Süresi dolmuş"
+                    else -> {
+                        val remainingMillis = expirationMillis - System.currentTimeMillis()
+                        val dayMillis = 24L * 60L * 60L * 1000L
+                        val days = (remainingMillis + dayMillis - 1L) / dayMillis
+                        "$days gün"
+                    }
+                }
+
+                // Some providers do not expose VOD or series endpoints. Each
+                // statistic is isolated so a missing endpoint never hides account info.
+                fun safeCount(action: String, kind: String): String =
+                    runCatching { countFromResponse(request(action), kind) }
+                        .getOrDefault("Alınamadı")
+
+                val liveCount = safeCount("get_live_streams", "live")
+                val movieCount = safeCount("get_vod_streams", "movie")
+                val seriesCount = safeCount("get_series", "series")
 
                 val maxConnections = field("max_connections").ifBlank { "Belirtilmiyor" }
                 val activeConnections = field("active_cons").ifBlank { "Belirtilmiyor" }
@@ -1392,9 +1473,15 @@ internal object XtreamProfileSettings {
                 buildString {
                     append("Hesap durumu: ").append(status)
                     append("\nBitiş tarihi: ").append(expiration)
-                    append("\nAynı anda kullanılabilecek bağlantı: ").append(maxConnections)
+                    append("\nKalan süre: ").append(remainingDays)
+                    append("\n\nİçerik istatistikleri")
+                    append("\nCanlı kanal: ").append(liveCount)
+                    append("\nFilm: ").append(movieCount)
+                    append("\nDizi: ").append(seriesCount)
+                    append("\n\nAynı anda kullanılabilecek bağlantı: ").append(maxConnections)
                     append("\nŞu an kullanılan bağlantı: ").append(activeConnections)
                     append("\nAbonelik türü: ").append(trial)
+                    append("\n\nNot: Film ve dizi sayıları yalnızca istatistik içindir; eklenti canlı TV oynatımına odaklanır.")
                 }
             } catch (_: UnknownHostException) {
                 "Sunucu adresi bulunamadı. URL veya DNS hatalı."
@@ -1407,12 +1494,12 @@ internal object XtreamProfileSettings {
             } catch (_: IOException) {
                 "Sunucuya ağ bağlantısı kurulamadı."
             } catch (error: Exception) {
-                "Abonelik bilgileri alınamadı (${error.javaClass.simpleName})."
+                "Abonelik bilgileri alınamadı (\${error.javaClass.simpleName})."
             }
 
             Handler(Looper.getMainLooper()).post {
                 AlertDialog.Builder(context)
-                    .setTitle("Abonelik Bilgileri • ${profile.name}")
+                    .setTitle("Abonelik ve İstatistikler • \${profile.name}")
                     .setMessage(result + "\n\nNot: Bağlantı limiti, aynı anda açılabilen yayın sayısını belirtir.")
                     .setPositiveButton("Tamam", null)
                     .show()
