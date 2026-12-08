@@ -358,12 +358,12 @@ internal object XtreamSmartChannelSettings {
         }
         val profile = XtreamProfileStore.active(context)
         if (profile != null) {
+            val mediaBases = fetchMediaBases(profile)
             fetchXtreamChannels(profile).forEach { favorite ->
                 val candidates = mutableListOf<String>()
                 if (favorite.directSource.isNotBlank()) candidates.add(favorite.directSource)
                 val user = Uri.encode(profile.username)
                 val password = Uri.encode(profile.password)
-                val mediaBases = fetchMediaBases(profile)
                 mediaBases.forEach { server ->
                     candidates.add(server + "/live/" + user + "/" + password + "/" + favorite.streamId + ".ts")
                     candidates.add(server + "/live/" + user + "/" + password + "/" + favorite.streamId + ".m3u8")
