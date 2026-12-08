@@ -2,10 +2,14 @@ package com.neoncs3.xtreamiptv
 
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.widget.EditText
 import android.widget.Toast
+import android.text.InputType
+import android.content.ClipboardManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -161,7 +165,8 @@ internal object XtreamSmartChannelSettings {
                     "Favorilere kanal ekle",
                     "Kanalları tara • bozuk yayınları bul",
                     "Yinelenen kanalları temizle",
-                    "Eksik kanal logolarını bul",
+                    "Google Görseller'de eksik logo ara",
+                    "Katalogdan otomatik logo bul",
                     "Alternatif yayın kaynakları"
                 )
             ) { _, index ->
@@ -170,8 +175,9 @@ internal object XtreamSmartChannelSettings {
                     1 -> addFavorite(context)
                     2 -> scanChannels(context)
                     3 -> removeDuplicates(context)
-                    4 -> findMissingLogos(context)
-                    5 -> showAlternativeInfo(context)
+                    4 -> googleImageLogoSearch(context)
+                    5 -> findMissingLogos(context)
+                    6 -> showAlternativeInfo(context)
                 }
             }
             .setNegativeButton("Kapat", null)
@@ -530,6 +536,157 @@ internal object XtreamSmartChannelSettings {
             }
             .setNegativeButton("İptal", null)
             .show()
+    }
+
+    private data class MissingLogoTarget(
+        val kind: String,
+        val name: String,
+        val m3uChannelId: String = "",
+        val profileId: String = "",
+        val streamId: String = ""
+    )
+
+    // Google Images is a user-selected fallback; avoid brittle scraping of private result HTML.
+    private fun googleImageLogoSearch(context: Context) {
+        Toast.makeText(context, "Logosu eksik kanallar aranıyor...", Toast.LENGTH_SHORT).show()
+        Thread({
+            val targets = mutableListOf<MissingLogoTarget>()
+            XtreamM3uStore.all(context).filter { it.logo.isBlank() }.forEach { channel ->
+                targets.add(MissingLogoTarget("m3u", channel.name, m3uChannelId = channel.id))
+            }
+            val profile = XtreamProfileStore.active(context)
+            if (profile != null) {
+                runCatching { fetchXtreamChannels(profile) }.getOrDefault(emptyList())
+                    .filter { it.logo.isBlank() &&
+                        XtreamSmartChannelStore.logoOverride(context, profile.id, it.streamId).isNullOrBlank()
+                    }
+                    .forEach { channel ->
+                        targets.add(
+                            MissingLogoTarget(
+                                kind = "xtream",
+                                name = channel.name,
+                                profileId = profile.id,
+                                streamId = channel.streamId
+                            )
+                        )
+                    }
+            }
+            val available = targets.distinctBy {
+                it.kind + "|" + it.profileId + "|" + it.m3uChannelId + "|" + it.streamId
+            }.take(500).sortedBy { it.name.lowercase(Locale.ROOT) }
+            mainHandler.post {
+                if (available.isEmpty()) {
+                    AlertDialog.Builder(context)
+                        .setTitle("Eksik logo bulunamadı")
+                        .setMessage("Mevcut M3U ve aktif Xtream profilindeki kanalların logoları dolu görünüyor.")
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                    return@post
+                }
+                val labels = available.map {
+                    (if (it.kind == "xtream") "XTREAM" else "M3U") + " • " + it.name
+                }.toTypedArray()
+                AlertDialog.Builder(context)
+                    .setTitle("Google'da aranacak kanal • " + available.size)
+                    .setItems(labels) { _, index ->
+                        available.getOrNull(index)?.let { showGoogleLogoActions(context, it) }
+                    }
+                    .setNegativeButton("Geri") { _, _ -> show(context) }
+                    .show()
+            }
+        }, "NeonGoogleLogoSearch").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun showGoogleLogoActions(context: Context, target: MissingLogoTarget) {
+        AlertDialog.Builder(context)
+            .setTitle(target.name)
+            .setMessage("Google Görseller'den uygun kanal logosunu bul. Görselin doğrudan adresini kopyaladıktan sonra buraya geri dönüp kaydedebilirsin.")
+            .setItems(arrayOf("Google Görseller'de ara", "Logo adresini yapıştır ve kaydet")) { _, index ->
+                when (index) {
+                    0 -> {
+                        val query = target.name + " TV kanal logosu PNG"
+                        val searchUrl = "https://www.google.com/search?tbm=isch&q=" +
+                            URLEncoder.encode(query, "UTF-8")
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)))
+                        }.onFailure {
+                            Toast.makeText(context, "Google Görseller açılamadı.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    1 -> showGoogleLogoUrlEditor(context, target)
+                }
+            }
+            .setNegativeButton("Geri") { _, _ -> googleImageLogoSearch(context) }
+            .show()
+    }
+
+    private fun showGoogleLogoUrlEditor(context: Context, target: MissingLogoTarget) {
+        val field = EditText(context).apply {
+            hint = "https://.../kanal-logosu.png"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val copied = runCatching {
+                clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
+                    ?.getItemAt(0)?.coerceToText(context)?.toString()
+            }.getOrNull().orEmpty().trim()
+            if (copied.startsWith("http://", true) || copied.startsWith("https://", true)) {
+                setText(copied)
+            }
+        }
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("Logo adresini kaydet")
+            .setMessage("Google Görseller'de resmi açıp doğrudan görsel adresini kopyala. Sayfa adresi yerine PNG, JPG veya WebP görsel adresini kullan.")
+            .setView(field)
+            .setPositiveButton("Kaydet", null)
+            .setNegativeButton("İptal", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val value = field.text.toString().trim()
+                val uri = runCatching { URI(value) }.getOrNull()
+                if (uri == null || uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") ||
+                    uri.host.isNullOrBlank()
+                ) {
+                    Toast.makeText(context, "Geçerli bir doğrudan görsel URL'si gir.", Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                when (target.kind) {
+                    "m3u" -> {
+                        val channel = XtreamM3uStore.all(context)
+                            .firstOrNull { it.id == target.m3uChannelId }
+                        if (channel == null) {
+                            Toast.makeText(context, "M3U kanalı artık bulunamadı.", Toast.LENGTH_LONG).show()
+                            dialog.dismiss()
+                            return@setOnClickListener
+                        }
+                        XtreamM3uStore.upsert(context, channel.copy(logo = value))
+                    }
+                    "xtream" -> {
+                        XtreamSmartChannelStore.saveLogoOverrides(
+                            context,
+                            mapOf(target.profileId + "|" + target.streamId to value)
+                        )
+                    }
+                }
+                val updatedFavorites = XtreamSmartChannelStore.all(context).map { favorite ->
+                    val matches = if (target.kind == "m3u") {
+                        favorite.kind == "m3u" && favorite.m3uChannelId == target.m3uChannelId
+                    } else {
+                        favorite.kind == "xtream" && favorite.profileId == target.profileId &&
+                            favorite.streamId == target.streamId
+                    }
+                    if (matches) favorite.copy(logo = value) else favorite
+                }
+                XtreamSmartChannelStore.save(context, updatedFavorites)
+                dialog.dismiss()
+                Toast.makeText(context, target.name + " logosu kaydedildi.", Toast.LENGTH_LONG).show()
+            }
+        }
+        dialog.show()
     }
 
     private fun findMissingLogos(context: Context) {
