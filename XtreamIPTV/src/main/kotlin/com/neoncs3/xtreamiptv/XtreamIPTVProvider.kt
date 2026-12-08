@@ -65,6 +65,29 @@ class XtreamIPTVProvider : MainAPI() {
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
+    /**
+     * Creates a remote, category-themed fallback cover for channels without
+     * an actual poster/logo. The image is generated on demand; no image file
+     * is downloaded or stored on the device.
+     */
+    private fun fallbackPosterUrl(title: String, category: String): String {
+        val categoryName = category.trim().ifBlank { "Canlı TV" }.take(28)
+        val channelName = title.trim().ifBlank { "Kanal" }.take(42)
+        val key = categoryName.lowercase(Locale.ROOT)
+        val background = when {
+            listOf("spor", "sport", "football", "futbol").any { it in key } -> "123B5D"
+            listOf("haber", "news", "gündem").any { it in key } -> "713232"
+            listOf("müzik", "music", "klip").any { it in key } -> "56316F"
+            listOf("belgesel", "documentary").any { it in key } -> "28534A"
+            listOf("çocuk", "cocuk", "kids", "cartoon").any { it in key } -> "76521F"
+            listOf("film", "sinema", "movie").any { it in key } -> "34345F"
+            listOf("radyo", "radio").any { it in key } -> "24545A"
+            else -> "26364D"
+        }
+        val text = URLEncoder.encode("$categoryName | $channelName", "UTF-8")
+        return "https://placehold.co/320x480/$background/FFFFFF/png?text=$text&font=montserrat"
+    }
+
     private fun dec(value: String?): String =
         runCatching { URLDecoder.decode(value.orEmpty(), "UTF-8") }.getOrDefault("")
 
@@ -151,17 +174,19 @@ class XtreamIPTVProvider : MainAPI() {
         val path = runCatching { URI(channel.url).path.orEmpty() }.getOrDefault("").lowercase()
         val extension = path.substringAfterLast('.', "ts").takeIf { it.matches(Regex("[a-z0-9]{1,8}")) } ?: "ts"
         val lookupUrl = manualM3uLookupUrl(channel)
+        val poster = channel.logo.takeIf { it.isNotBlank() }
+            ?: fallbackPosterUrl(channel.name, "Canlı TV")
         routeCache[lookupUrl] = Route(
             profileId = "",
             kind = "m3u",
             id = channel.id,
             extension = extension,
             title = channel.name,
-            poster = channel.logo,
+            poster = poster,
             directSource = channel.url
         )
         return newLiveSearchResponse(channel.name, lookupUrl, TvType.Live) {
-            posterUrl = channel.logo.takeIf { it.isNotBlank() }
+            posterUrl = poster
         }
     }
 
@@ -743,6 +768,7 @@ class XtreamIPTVProvider : MainAPI() {
         val poster = jsonText(item, "stream_icon", "cover", "logo")
             .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
             ?: XtreamSmartChannelStore.logoOverride(appContext, profile.id, id)
+            ?: fallbackPosterUrl(title, fallbackCategory ?: "Canlı TV")
         val extension = jsonText(item, "container_extension")
             .ifBlank { "ts" }
             .lowercase()
@@ -777,6 +803,9 @@ class XtreamIPTVProvider : MainAPI() {
         if (favorite.kind != "xtream") return null
         val profile = XtreamProfileStore.byId(appContext, favorite.profileId) ?: return null
         val extension = favorite.extension.ifBlank { "ts" }
+        val poster = favorite.logo.takeIf { it.isNotBlank() }
+            ?: XtreamSmartChannelStore.logoOverride(appContext, profile.id, favorite.streamId)
+            ?: fallbackPosterUrl(favorite.name, "Favoriler")
         val lookupUrl = routeLookupUrl(profile, favorite.streamId, extension)
         routeCache[lookupUrl] = Route(
             profileId = profile.id,
@@ -784,15 +813,12 @@ class XtreamIPTVProvider : MainAPI() {
             id = favorite.streamId,
             extension = extension,
             title = favorite.name,
-            poster = favorite.logo.ifBlank {
-                XtreamSmartChannelStore.logoOverride(appContext, profile.id, favorite.streamId).orEmpty()
-            },
+            poster = poster,
             directSource = favorite.directSource,
             epgId = favorite.epgId
         )
         return newLiveSearchResponse(favorite.name, lookupUrl, TvType.Live) {
-            posterUrl = favorite.logo.takeIf { it.isNotBlank() }
-                ?: XtreamSmartChannelStore.logoOverride(appContext, profile.id, favorite.streamId)
+            posterUrl = poster
         }
     }
 
