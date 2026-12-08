@@ -111,7 +111,7 @@ internal object XtreamSmartChannelStore {
         val root = runCatching { JSONObject(prefs.getString(LOGOS_KEY, "{}") ?: "{}") }
             .getOrDefault(JSONObject())
         values.forEach { (key, value) ->
-            if (key.isNotBlank() && value.startsWith("http://", true) || value.startsWith("https://", true)) {
+            if (key.isNotBlank() && (value.startsWith("http://", true) || value.startsWith("https://", true))) {
                 root.put(key, value)
             }
         }
@@ -548,7 +548,49 @@ internal object XtreamSmartChannelSettings {
     }
 
     private fun downloadLogoIndex(): Map<String, String> {
-        val url = "https://iptv-org.github.io/api/channels.json"
+        val channels = downloadJsonArray("https://iptv-org.github.io/api/channels.json")
+        val channelIds = LinkedHashMap<String, String>()
+        for (i in 0 until channels.length()) {
+            val item = channels.optJSONObject(i) ?: continue
+            val id = item.optString("id").trim()
+            if (id.isBlank()) continue
+            val names = mutableListOf(item.optString("name"))
+            val alt = item.optJSONArray("alt_names")
+            if (alt != null) {
+                for (j in 0 until alt.length()) names.add(alt.optString(j))
+            }
+            names.forEach { name ->
+                val key = XtreamSmartChannelStore.normalizeName(name)
+                if (key.isNotBlank() && key !in channelIds) channelIds[key] = id
+            }
+        }
+
+        // Current iptv-org data keeps channel identity in channels.json and
+        // logo URLs in the separate logos.json dataset.
+        val logoRows = downloadJsonArray("https://iptv-org.github.io/api/logos.json")
+        val bestLogoByChannel = LinkedHashMap<String, Pair<Boolean, String>>()
+        for (i in 0 until logoRows.length()) {
+            val item = logoRows.optJSONObject(i) ?: continue
+            val channelId = item.optString("channel").trim()
+            val logo = item.optString("url").trim()
+            if (channelId.isBlank() ||
+                (!logo.startsWith("http://", true) && !logo.startsWith("https://", true))
+            ) continue
+            val inUse = item.optBoolean("in_use", false)
+            val current = bestLogoByChannel[channelId]
+            if (current == null || (inUse && !current.first)) {
+                bestLogoByChannel[channelId] = inUse to logo
+            }
+        }
+
+        val result = LinkedHashMap<String, String>()
+        channelIds.forEach { (name, id) ->
+            bestLogoByChannel[id]?.second?.let { result[name] = it }
+        }
+        return result
+    }
+
+    private fun downloadJsonArray(url: String): JSONArray {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
@@ -578,23 +620,7 @@ internal object XtreamSmartChannelSettings {
         } finally {
             connection.disconnect()
         }
-        val array = JSONArray(raw)
-        val logos = LinkedHashMap<String, String>()
-        for (i in 0 until array.length()) {
-            val item = array.optJSONObject(i) ?: continue
-            val logo = item.optString("logo").trim()
-            if (!logo.startsWith("http://", true) && !logo.startsWith("https://", true)) continue
-            val names = mutableListOf(item.optString("name"))
-            val alt = item.optJSONArray(" alt_names") ?: item.optJSONArray("alt_names")
-            if (alt != null) {
-                for (j in 0 until alt.length()) names.add(alt.optString(j))
-            }
-            names.forEach { name ->
-                val key = XtreamSmartChannelStore.normalizeName(name)
-                if (key.isNotBlank() && key !in logos) logos[key] = logo
-            }
-        }
-        return logos
+        return JSONArray(raw)
     }
 
     private fun showAlternativeInfo(context: Context) {
