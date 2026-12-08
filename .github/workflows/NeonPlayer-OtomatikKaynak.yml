@@ -1,0 +1,80 @@
+name: Neon Player - Canlı TV Otomatik Kaynak
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+    paths:
+      - "NeonPlayer/**"
+      - "XtreamIPTV/**"
+      - "NeonHub/**"
+      - ".github/workflows/NeonPlayer-OtomatikKaynak.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neon-player-live-autofailover
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: NeonCS kaynaklarını al
+        uses: actions/checkout@v4
+
+      - name: CloudStream uygulama kaynağını sabit sürümde al
+        uses: actions/checkout@v4
+        with:
+          repository: recloudstream/cloudstream
+          ref: 90b6d99b5361e56d15506e5fb94200c850a6cf49
+          path: cloudstream
+
+      - name: JDK 17 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK kur
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Android 37 platformunu ve build tools kur
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+
+      - name: Gradle ayarla
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Canlı TV otomatik geçiş yamasını uygula
+        working-directory: cloudstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ../NeonPlayer/apply_live_autofailover.py
+          python3 ../NeonPlayer/apply_live_autofailover.py
+          grep -q "tryNextNeonAutoFallback" app/src/main/java/com/lagradost/cloudstream3/ui/player/GeneratorPlayer.kt
+
+      - name: Neon CloudStream test APK derle
+        working-directory: cloudstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :app:assemblePrereleaseDebug --no-daemon --stacktrace
+          ls -lh app/build/outputs/apk/prerelease/debug/*.apk
+
+      - name: Test APK dosyasını yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: neon-cloudstream-live-autofailover-debug
+          path: cloudstream/app/build/outputs/apk/prerelease/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
