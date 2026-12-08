@@ -111,7 +111,7 @@ def main() -> int:
         )
 
         showToast(
-            "Yayın açılamadı. Otomatik kaynak deneniyor (\${neonAutoFallbackIndex + 1}/\${neonAutoFallbackCandidates.size + 1})",
+            "Yayın açılamadı. Otomatik kaynak deneniyor (" + (neonAutoFallbackIndex + 1) + "/" + (neonAutoFallbackCandidates.size + 1) + ")",
             Toast.LENGTH_SHORT
         )
         loadLink(Pair(nextLink, null), true)
