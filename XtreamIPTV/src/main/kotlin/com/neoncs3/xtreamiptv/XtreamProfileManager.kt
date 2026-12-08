@@ -290,7 +290,7 @@ internal object XtreamM3uStore {
     private fun attribute(attributes: String, name: String): String {
         val escaped = Regex.escape(name)
         val match = Regex(
-            "(?:^|\\\\s)$escaped\\\\s*=\\\\s*(?:\\\"([^\\\"]*)\\\"|'([^']*)'|([^,\\\\s]*))",
+            """(?:^|\s)$escaped\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\s]*))""",
             RegexOption.IGNORE_CASE
         ).find(attributes) ?: return ""
         return (match.groups[1]?.value ?: match.groups[2]?.value ?: match.groups[3]?.value).orEmpty().trim()
@@ -300,7 +300,7 @@ internal object XtreamM3uStore {
         if (rawText.length > 2_000_000) {
             throw IllegalArgumentException("M3U metni 2 MB sınırını aşıyor.")
         }
-        val text = rawText.removePrefix("\\uFEFF")
+        val text = rawText.removePrefix("\uFEFF")
         if (text.isBlank()) throw IllegalArgumentException("M3U listesi boş.")
         val existing = all(context).toMutableList()
         val existingUrls = existing.map { it.url.trim() }.toMutableSet()
@@ -314,7 +314,7 @@ internal object XtreamM3uStore {
         var pendingGroup = "Kendi M3U"
 
         for (lineRaw in text.lineSequence()) {
-            val line = lineRaw.trim().removePrefix("\\uFEFF")
+            val line = lineRaw.trim().removePrefix("\uFEFF")
             if (line.isBlank()) continue
             when {
                 line.startsWith("#EXTINF:", true) -> {
@@ -334,7 +334,7 @@ internal object XtreamM3uStore {
                 line.startsWith("#") -> Unit
                 else -> {
                     val uri = runCatching { URI(line) }.getOrNull()
-                    if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                    if (uri == null || uri.scheme?.lowercase() !in setOf("http", "https") || uri.host.isNullOrBlank()) {
                         invalid++
                     } else {
                         channelIndex++
