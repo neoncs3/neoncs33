@@ -285,6 +285,13 @@ internal object XtreamM3uStore {
             .apply()
     }
 
+    fun upsert(context: Context, channel: XtreamM3uChannel) {
+        val channels = all(context).toMutableList()
+        val index = channels.indexOfFirst { it.id == channel.id }
+        if (index >= 0) channels[index] = channel else channels.add(channel)
+        save(context, channels)
+    }
+
     data class ImportSummary(val added: Int, val duplicates: Int, val invalid: Int)
 
     private fun attribute(attributes: String, name: String): String {
