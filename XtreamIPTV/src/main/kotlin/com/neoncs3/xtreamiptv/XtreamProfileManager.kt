@@ -607,11 +607,19 @@ internal object XtreamHomeCategoryStore {
         val hidden = preferences.getStringSet(HIDDEN_KEY, emptySet())
             ?.toMutableSet()
             ?: mutableSetOf()
+        val knownProfileIds = XtreamProfileStore.all(context).map { it.id }.toSet()
+        val legacyKeys = hidden.filter { key ->
+            key.startsWith("xtream:") &&
+                knownProfileIds.none { knownId -> key.startsWith("xtream:$knownId:") }
+        }.toSet()
         cleanNames.forEach { name ->
-            if ("xtream:$name" in hidden) {
+            if ("xtream:$name" in legacyKeys) {
                 hidden.add(xtreamKey(profileId, name))
             }
         }
+        // Retire old global keys so a later backup/restore cannot apply them
+        // accidentally to a different profile.
+        hidden.removeAll(legacyKeys)
         preferences.edit()
             .putStringSet(HIDDEN_KEY, HashSet(hidden))
             .putBoolean(PROFILE_MIGRATED_KEY, true)
