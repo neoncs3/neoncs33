@@ -973,7 +973,8 @@ internal object XtreamProfileSettings {
             "Profili düzenle",
             "Profili sil",
             "Abonelik bilgileri",
-            "Bağlantıyı test et"
+            "Bağlantıyı test et",
+            "İlk 5 kanalın yayın adresini kontrol et"
         )
 
         AlertDialog.Builder(context)
@@ -989,6 +990,7 @@ internal object XtreamProfileSettings {
                     2 -> confirmDelete(context, profile)
                     3 -> showAccountInfo(context, profile)
                     4 -> testConnection(context, profile)
+                    5 -> testFirstChannels(context, profile)
                 }
             }
             .setNegativeButton("Geri") { _, _ -> show(context) }
@@ -1208,6 +1210,143 @@ internal object XtreamProfileSettings {
         }
     }
 
+    private fun testFirstChannels(context: Context, profile: XtreamProfile) {
+        Toast.makeText(context, "İlk 5 kanalın yayın adresleri kontrol ediliyor...", Toast.LENGTH_SHORT).show()
+        Thread({
+            val report = try {
+                fun request(action: String): String {
+                    val query = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+                        "&password=${URLEncoder.encode(profile.password, "UTF-8")}" +
+                        "&action=${URLEncoder.encode(action, "UTF-8")}"
+                    val connection = (URL(profile.server.trimEnd('/') + "/player_api.php?" + query)
+                        .openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 8000
+                        readTimeout = 12000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                        setRequestProperty("Accept", "application/json, text/plain, */*")
+                    }
+                    return try {
+                        val code = connection.responseCode
+                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                        if (code !in 200..299) throw IllegalStateException("IPTV API HTTP $code yanıtı verdi.")
+                        body.removePrefix("\uFEFF")
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
+
+                val loginRoot = runCatching {
+                    val loginQuery = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
+                        "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
+                    val loginConnection = (URL(profile.server.trimEnd('/') + "/player_api.php?" + loginQuery)
+                        .openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 8000
+                        readTimeout = 12000
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+                    }
+                    try {
+                        JSONObject(loginConnection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+                    } finally {
+                        loginConnection.disconnect()
+                    }
+                }.getOrNull()
+                val rawStreams = request("get_live_streams")
+                val streams = runCatching { JSONArray(rawStreams) }.getOrNull()
+                    ?: run {
+                        val objectRoot = runCatching { JSONObject(rawStreams) }.getOrElse {
+                            throw IllegalStateException("Sunucu canlı kanal listesini JSON olarak döndürmedi.")
+                        }
+                        objectRoot.optJSONArray("streams")
+                            ?: objectRoot.optJSONArray("live_streams")
+                            ?: objectRoot.optJSONArray("channels")
+                            ?: objectRoot.optJSONArray("data")
+                            ?: objectRoot.optJSONObject("data")?.optJSONArray("streams")
+                            ?: throw IllegalStateException("Sunucu canlı kanal listesi göndermedi.")
+                    }
+                val allowed = loginRoot?.optJSONObject("user_info")?.optJSONArray("allowed_output_formats")
+                val formats = buildList {
+                    if (allowed != null) {
+                        for (index in 0 until allowed.length()) {
+                            val format = allowed.optString(index).lowercase().removePrefix(".")
+                            if (format in setOf("ts", "m3u8") && format !in this) add(format)
+                        }
+                    }
+                }.ifEmpty { listOf("ts", "m3u8") }
+
+                val channels = buildList {
+                    for (index in 0 until streams.length()) {
+                        val item = streams.optJSONObject(index) ?: continue
+                        val id = item.optString("stream_id").ifBlank { item.optString("id") }.trim()
+                        if (id.isBlank() || !id.matches(Regex("[A-Za-z0-9_-]+"))) continue
+                        val title = item.optString("name").ifBlank { "Kanal $id" }
+                        val extension = item.optString("container_extension")
+                            .ifBlank { formats.first() }
+                            .lowercase()
+                            .removePrefix(".")
+                        val direct = item.optString("direct_source")
+                            .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+                        add(Triple(id, title, direct ?: extension))
+                        if (size >= 5) break
+                    }
+                }
+                if (channels.isEmpty()) throw IllegalStateException("Test edilecek canlı kanal bulunamadı.")
+
+                val user = Uri.encode(profile.username)
+                val password = Uri.encode(profile.password)
+                val output = mutableListOf<String>()
+                var reachable = 0
+                channels.forEach { (id, title, directOrExtension) ->
+                    val candidates = linkedSetOf<String>()
+                    if (directOrExtension.startsWith("http://", true) ||
+                        directOrExtension.startsWith("https://", true)
+                    ) candidates.add(directOrExtension)
+                    val preferred = directOrExtension.takeIf {
+                        !it.startsWith("http://", true) && !it.startsWith("https://", true) &&
+                            it.matches(Regex("[A-Za-z0-9]{1,8}"))
+                    }
+                    (listOfNotNull(preferred) + formats).distinct().take(2).forEach { extension ->
+                        candidates.add(
+                            profile.server.trimEnd('/') + "/live/" + user + "/" +
+                                password + "/" + id + "." + extension
+                        )
+                    }
+                    val result = candidates.asSequence().map { candidate ->
+                        val referer = runCatching {
+                            URI(candidate).let { "${it.scheme}://${it.authority}/" }
+                        }.getOrDefault(profile.server.trimEnd('/') + "/")
+                        probeStreamUrl(candidate, referer, 4000)
+                    }.firstOrNull { it.first }
+                    if (result != null) {
+                        reachable++
+                        output.add("✓ $title — ${result.second}")
+                    } else {
+                        output.add("✗ $title — yanıt alınamadı")
+                    }
+                }
+                "Kontrol edilen: ${channels.size} kanal\nUlaşılabilir: $reachable\n\n" +
+                    output.joinToString("\n") +
+                    "\n\nNot: Bu HTTP bağlantı testidir; gerçek oynatma/codec uyumluluğunu garanti etmez."
+            } catch (error: Exception) {
+                error.message ?: "Kanal testi tamamlanamadı."
+            }
+
+            Handler(Looper.getMainLooper()).post {
+                AlertDialog.Builder(context)
+                    .setTitle("İlk 5 Kanal • Yayın Kontrolü")
+                    .setMessage(report)
+                    .setPositiveButton("Tamam", null)
+                    .show()
+            }
+        }, "XtreamFirstChannelsProbe").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     private fun confirmDelete(context: Context, profile: XtreamProfile) {
         AlertDialog.Builder(context)
             .setTitle("Profil silinsin mi?")
@@ -1256,7 +1395,7 @@ internal object XtreamProfileSettings {
             value.replace("\\", "\\\\").replace("\"", "'").replace("\r", " ").replace("\n", " ")
 
         val playlist = buildString {
-            append("#EXTM3U\\n")
+            append("#EXTM3U\n")
             channels.forEach { channel ->
                 append("#EXTINF:-1")
                 append(" tvg-name=\"").append(m3uAttribute(channel.name)).append("\"")
@@ -1264,8 +1403,8 @@ internal object XtreamProfileSettings {
                     append(" tvg-logo=\"").append(m3uAttribute(channel.logo)).append("\"")
                 }
                 append(" group-title=\"").append(m3uAttribute(channel.group)).append("\"")
-                append(",").append(channel.name).append("\\n")
-                append(channel.url).append("\\n")
+                append(",").append(channel.name).append("\n")
+                append(channel.url).append("\n")
             }
         }
 
@@ -1277,10 +1416,11 @@ internal object XtreamProfileSettings {
     private fun showM3uChannelActions(context: Context, channel: XtreamM3uChannel) {
         AlertDialog.Builder(context)
             .setTitle(channel.name)
-            .setItems(arrayOf("Düzenle", "Sil")) { _, index ->
+            .setItems(arrayOf("Yayın URL'sini kontrol et", "Düzenle", "Sil")) { _, index ->
                 when (index) {
-                    0 -> showM3uEditor(context, channel)
-                    1 -> AlertDialog.Builder(context)
+                    0 -> testManualM3uChannel(context, channel)
+                    1 -> showM3uEditor(context, channel)
+                    2 -> AlertDialog.Builder(context)
                         .setTitle("Kanal silinsin mi?")
                         .setMessage(channel.name)
                         .setPositiveButton("Sil") { _, _ ->
@@ -1293,6 +1433,91 @@ internal object XtreamProfileSettings {
             }
             .setNegativeButton("Geri") { _, _ -> showM3uManager(context) }
             .show()
+    }
+
+    private fun probeStreamUrl(
+        url: String,
+        referer: String,
+        timeoutMs: Int = 6000
+    ): Pair<Boolean, String> {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                instanceFollowRedirects = true
+                useCaches = false
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+                )
+                setRequestProperty("Referer", referer)
+                setRequestProperty("Accept", "application/vnd.apple.mpegurl, audio/*, video/*, */*")
+                setRequestProperty("Range", "bytes=0-1023")
+                setRequestProperty("Connection", "close")
+            }
+            val code = connection.responseCode
+            val contentType = connection.contentType.orEmpty().lowercase()
+            if (code !in 200..299) {
+                false to "HTTP $code"
+            } else if (contentType.contains("text/html") ||
+                contentType.contains("application/json") ||
+                contentType.contains("text/xml")
+            ) {
+                false to "HTTP $code • web/JSON yanıtı"
+            } else {
+                val buffer = ByteArray(1024)
+                val read = try {
+                    connection.inputStream.use { it.read(buffer, 0, buffer.size) }
+                } catch (_: Exception) {
+                    -1
+                }
+                val preview = if (read > 0) {
+                    String(buffer, 0, minOf(read, 128), Charsets.UTF_8).trimStart()
+                } else ""
+                val looksLikeHtml = preview.startsWith("<!doctype html", true) ||
+                    preview.startsWith("<html", true)
+                val isPlaylist = preview.startsWith("#EXTM3U", true) ||
+                    contentType.contains("mpegurl")
+                if (read <= 0 || looksLikeHtml) {
+                    false to "HTTP $code • yayın verisi alınamadı"
+                } else {
+                    true to "HTTP $code • " + if (isPlaylist) "HLS/M3U8 yanıtı" else contentType.ifBlank { "veri alındı" }
+                }
+            }
+        } catch (_: SocketTimeoutException) {
+            false to "Zaman aşımı"
+        } catch (_: UnknownHostException) {
+            false to "DNS / sunucu bulunamadı"
+        } catch (error: Exception) {
+            false to "Bağlantı hatası (${error.javaClass.simpleName})"
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun testManualM3uChannel(context: Context, channel: XtreamM3uChannel) {
+        Toast.makeText(context, "Yayın adresi kontrol ediliyor...", Toast.LENGTH_SHORT).show()
+        Thread({
+            val referer = runCatching {
+                URI(channel.url).let { "${it.scheme}://${it.authority}/" }
+            }.getOrDefault("")
+            val result = probeStreamUrl(channel.url, referer)
+            Handler(Looper.getMainLooper()).post {
+                AlertDialog.Builder(context)
+                    .setTitle(if (result.first) "Yayın adresi yanıt verdi" else "Yayın adresi kontrolü başarısız")
+                    .setMessage(
+                        channel.name + "\n" + result.second +
+                            "\n\nBu kontrol HTTP yanıtını doğrular; tam oynatma ve codec uyumluluğunu garanti etmez."
+                    )
+                    .setPositiveButton("Tamam", null)
+                    .show()
+            }
+        }, "XtreamM3uProbe").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun showM3uEditor(context: Context, existing: XtreamM3uChannel?) {
