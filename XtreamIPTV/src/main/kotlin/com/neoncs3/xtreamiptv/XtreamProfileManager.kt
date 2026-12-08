@@ -568,8 +568,9 @@ internal object XtreamHomeCategoryStore {
     private const val PREFS = "neon_xtream_iptv_profiles"
     private const val HIDDEN_KEY = "hidden_home_categories"
     private const val CACHE_KEY = "home_category_cache"
+    private const val PROFILE_MIGRATED_KEY = "xtream_profile_categories_migrated"
 
-    fun xtreamKey(name: String): String = "xtream:$name"
+    fun xtreamKey(profileId: String, name: String): String = "xtream:$profileId:$name"
     fun m3uKey(group: String): String = "m3u:$group"
 
     fun hidden(context: Context): Set<String> =
@@ -587,6 +588,33 @@ internal object XtreamHomeCategoryStore {
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putStringSet(HIDDEN_KEY, HashSet(keys))
+            .apply()
+    }
+
+    /**
+     * Old releases stored Xtream visibility without a profile ID. On the first
+     * successful category load, carry those choices to the then-active profile
+     * only. Other profiles start with their own independent visible categories.
+     */
+    fun migrateLegacyXtream(context: Context, profileId: String, names: Collection<String>) {
+        val cleanNames = names.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (profileId.isBlank() || cleanNames.isEmpty()) return
+
+        val preferences = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (preferences.getBoolean(PROFILE_MIGRATED_KEY, false)) return
+
+        val hidden = preferences.getStringSet(HIDDEN_KEY, emptySet())
+            ?.toMutableSet()
+            ?: mutableSetOf()
+        cleanNames.forEach { name ->
+            if ("xtream:$name" in hidden) {
+                hidden.add(xtreamKey(profileId, name))
+            }
+        }
+        preferences.edit()
+            .putStringSet(HIDDEN_KEY, HashSet(hidden))
+            .putBoolean(PROFILE_MIGRATED_KEY, true)
             .apply()
     }
 
@@ -976,14 +1004,18 @@ internal object XtreamProfileSettings {
             XtreamHomeCategoryStore.cachedXtream(context, it.id)
         }.orEmpty()
 
-        // First show the exact categories already used by the provider's home page.
-        cachedXtream.forEach { name ->
-            categories[XtreamHomeCategoryStore.xtreamKey(name)] = "Canlı TV • $name"
+        // First show the exact categories already used by the active profile's home page.
+        profile?.let { activeProfile ->
+            XtreamHomeCategoryStore.migrateLegacyXtream(context, activeProfile.id, cachedXtream)
+            cachedXtream.forEach { name ->
+                categories[XtreamHomeCategoryStore.xtreamKey(activeProfile.id, name)] =
+                    "Canlı TV • $name"
+            }
         }
         addM3uCategories(context, categories)
 
         if (cachedXtream.isNotEmpty() || profile == null) {
-            showHomeCategoryDialog(context, categories, null)
+            showHomeCategoryDialog(context, categories, null, profile?.name)
             return
         }
 
@@ -1062,8 +1094,12 @@ internal object XtreamProfileSettings {
                 // Populate the UI immediately from the categories endpoint. If the
                 // channel endpoint is temporarily unavailable, users can still manage
                 // the real category names instead of seeing a title with an empty list.
+                XtreamHomeCategoryStore.migrateLegacyXtream(
+                    context, profile.id, categoryNamesById.values
+                )
                 categoryNamesById.values.forEach { name ->
-                    categories[XtreamHomeCategoryStore.xtreamKey(name)] = "Canlı TV • $name"
+                    categories[XtreamHomeCategoryStore.xtreamKey(profile.id, name)] =
+                        "Canlı TV • $name"
                 }
                 if (categoryNamesById.isNotEmpty()) {
                     XtreamHomeCategoryStore.rememberXtream(context, profile.id, categoryNamesById.values)
@@ -1095,16 +1131,20 @@ internal object XtreamProfileSettings {
                 val effectiveNames = displayedCategories.ifEmpty {
                     LinkedHashSet(categoryNamesById.values)
                 }
+                XtreamHomeCategoryStore.migrateLegacyXtream(
+                    context, profile.id, effectiveNames
+                )
                 XtreamHomeCategoryStore.rememberXtream(context, profile.id, effectiveNames)
                 effectiveNames.forEach { name ->
-                    categories[XtreamHomeCategoryStore.xtreamKey(name)] = "Canlı TV • $name"
+                    categories[XtreamHomeCategoryStore.xtreamKey(profile.id, name)] =
+                        "Canlı TV • $name"
                 }
             } catch (error: Exception) {
                 loadError = error.message ?: "Canlı TV kategorileri sunucudan alınamadı."
             }
 
             addM3uCategories(context, categories)
-            showHomeCategoryDialog(context, categories, loadError)
+            showHomeCategoryDialog(context, categories, loadError, profile.name)
         }, "XtreamHomeCategorySettings").apply {
             isDaemon = true
             start()
@@ -1126,7 +1166,8 @@ internal object XtreamProfileSettings {
     private fun showHomeCategoryDialog(
         context: Context,
         categories: Map<String, String>,
-        loadError: String?
+        loadError: String?,
+        profileName: String?
     ) {
         Handler(Looper.getMainLooper()).post {
             if (categories.isEmpty()) {
@@ -1157,7 +1198,7 @@ internal object XtreamProfileSettings {
                 setBackgroundColor(Color.parseColor("#111923"))
             }
             val hint = TextView(context).apply {
-                text = "İşaretli kategoriler ana sayfada görünür. İşaretini kaldırdıkların gizlenir; kanallar silinmez."
+                text = "İşaretli kategoriler ana sayfada görünür. Xtream kategori ayarları yalnızca " + (profileName ?: "aktif") + " profiline uygulanır; M3U grupları ortaktır. Kanallar silinmez."
                 textSize = 14f
                 setTextColor(Color.parseColor("#D7E0EA"))
                 setPadding(px(4), px(8), px(4), px(16))
@@ -1236,7 +1277,7 @@ internal object XtreamProfileSettings {
             }
 
             val dialog = AlertDialog.Builder(context)
-                .setTitle("Ana Sayfa Kategorileri • ${keys.size}")
+                .setTitle("Ana Sayfa Kategorileri • ${profileName ?: "M3U"} • ${keys.size}")
                 .setView(scroll)
                 .setPositiveButton("Kaydet", null)
                 .setNeutralButton("Tümünü Göster", null)
