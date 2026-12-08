@@ -32,7 +32,7 @@ import com.neoncs3.xtreamiptv.XtreamProfileSettings
 import com.neoncs3.xtreamiptv.XtreamProfileStore
 
 /**
- * NeonHub's own settings page, with only website-source switches.
+ * NeonHub's own settings page for provider switches and integrated media controls.
  */
 object NeonHubSettings {
     const val HUB_SOURCE_ASYAFILM = "neonhub_source_asyafilm"
