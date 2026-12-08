@@ -1791,8 +1791,8 @@ internal object XtreamProfileSettings {
         AlertDialog.Builder(context)
             .setTitle(playlist.name)
             .setMessage(
-                "Adres: ${playlist.url}\\n" +
-                    "Kanallar: ${playlist.channelCount}\\n" +
+                "Adres: ${playlist.url}\n" +
+                    "Kanallar: ${playlist.channelCount}\n" +
                     "Son güncelleme: $lastSync"
             )
             .setItems(arrayOf("Şimdi güncelle", "Liste adını / adresini düzenle", "Listeyi sil")) { _, index ->
@@ -1926,10 +1926,10 @@ internal object XtreamProfileSettings {
                             AlertDialog.Builder(context)
                                 .setTitle(if (existing == null) "M3U Listesi Eklendi" else "M3U Listesi Güncellendi")
                                 .setMessage(
-                                    "Liste: $name\\n" +
-                                        "Güncel kanallar: ${result.added}\\n" +
-                                        "Diğer listelerde zaten bulunan: ${result.duplicates}\\n" +
-                                        "Geçersiz / atlanan: ${result.invalid}\\n\\n" +
+                                    "Liste: $name\n" +
+                                        "Güncel kanallar: ${result.added}\n" +
+                                        "Diğer listelerde zaten bulunan: ${result.duplicates}\n" +
+                                        "Geçersiz / atlanan: ${result.invalid}\n\n" +
                                         "Yalnızca bu listeye ait kanallar yenilendi. Elle eklediğin kanallar ve diğer M3U listeleri korundu."
                                 )
                                 .setPositiveButton("Tamam") { _, _ -> showM3uLists(context) }
@@ -1975,9 +1975,9 @@ internal object XtreamProfileSettings {
                     AlertDialog.Builder(context)
                         .setTitle("M3U Güncelleme Tamamlandı")
                         .setMessage(
-                            "Liste: ${playlist.name}\\n" +
-                                "Güncel kanal: ${result.added}\\n" +
-                                "Diğer listelerde bulunan tekrarlar: ${result.duplicates}\\n" +
+                            "Liste: ${playlist.name}\n" +
+                                "Güncel kanal: ${result.added}\n" +
+                                "Diğer listelerde bulunan tekrarlar: ${result.duplicates}\n" +
                                 "Geçersiz / atlanan: ${result.invalid}"
                         )
                         .setPositiveButton("Tamam") { _, _ -> showM3uLists(context) }
@@ -2030,8 +2030,8 @@ internal object XtreamProfileSettings {
                 val message = buildString {
                     append("Başarılı: ").append(updated).append(" / ").append(playlists.size)
                     if (failures.isNotEmpty()) {
-                        append("\\n\\nGüncellenemeyenler:\\n")
-                        append(failures.joinToString("\\n"))
+                        append("\n\nGüncellenemeyenler:\n")
+                        append(failures.joinToString("\n"))
                     }
                 }
                 AlertDialog.Builder(context)
