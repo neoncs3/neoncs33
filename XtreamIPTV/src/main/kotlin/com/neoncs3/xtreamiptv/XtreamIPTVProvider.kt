@@ -807,6 +807,8 @@ class XtreamIPTVProvider : MainAPI() {
             grouped.getOrPut(category) { mutableListOf() }.add(item)
         }
 
+        // Keep visibility independent for each Xtream account profile.
+        XtreamHomeCategoryStore.migrateLegacyXtream(appContext, profile.id, grouped.keys)
         // Persist the categories actually used for the home page. The settings
         // screen reads this same list instead of making a second API request.
         XtreamHomeCategoryStore.rememberXtream(appContext, profile.id, grouped.keys)
@@ -817,7 +819,7 @@ class XtreamIPTVProvider : MainAPI() {
         grouped.forEach { (category, items) ->
             if (XtreamHomeCategoryStore.isVisible(
                     appContext,
-                    XtreamHomeCategoryStore.xtreamKey(category)
+                    XtreamHomeCategoryStore.xtreamKey(profile.id, category)
                 )
             ) {
                 val responses = items.drop(offset).take(pageSize)
