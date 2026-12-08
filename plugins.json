@@ -109,10 +109,10 @@
     },
     {
         "iconUrl": "https://raw.githubusercontent.com/neoncs3/neoncs33/master/1792415151509.jpg?v=18",
-        "fileHash": "sha256-41f00b69db8cbfec2681a7293d386a576e166541ebd0d45f4a34bda893c3ca7e",
+        "fileHash": "sha256-0adf3835a59a80fc104f4866473dafddb1065814ec6d777199d769dbde0d2b7f",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 1019313,
+        "fileSize": 1032178,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -127,7 +127,7 @@
             "Torrent",
             "NSFW"
         ],
-        "version": 41,
+        "version": 42,
         "internalName": "NeonHub",
         "description": "NeonHub \u2014 neoncs3 sa\u011flay\u0131c\u0131lar\u0131n\u0131n tek eklentide birle\u015ftirilmi\u015f s\u00fcr\u00fcm\u00fc",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/NeonHub.cs3",
@@ -173,10 +173,10 @@
         "name": "TheDaddyLive"
     },
     {
-        "fileHash": "sha256-aab37da6e0c00474a38ef1858f3d299aecc7ed63ca07d561469c0629a12e9243",
+        "fileHash": "sha256-e0ede0f949b9e08b3943833f7d00c6b4c230b3ed69fba3836cf3425c9c0183cc",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 107480,
+        "fileSize": 119915,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -185,7 +185,7 @@
         "tvTypes": [
             "Live"
         ],
-        "version": 13,
+        "version": 14,
         "internalName": "XtreamIPTV",
         "description": "Xtream Codes IPTV - \u00e7oklu hesap profilleri ve canl\u0131 TV",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/XtreamIPTV.cs3",
