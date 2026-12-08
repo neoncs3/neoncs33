@@ -109,10 +109,10 @@
     },
     {
         "iconUrl": "https://raw.githubusercontent.com/neoncs3/neoncs33/master/1792415151509.jpg?v=18",
-        "fileHash": "sha256-04a5b3587c595d8dfeffd6c727cac28345d3d4b785d46b0b5b3d2e1af013d3b3",
+        "fileHash": "sha256-687b7bff5337b963ef57fd69f711a5a1696f7dcaf68c5e61e4e1607d6a47ae8d",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 1092449,
+        "fileSize": 1101469,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -173,10 +173,10 @@
         "name": "TheDaddyLive"
     },
     {
-        "fileHash": "sha256-de6bc5fbd8b1eb79217ce54c89c3ffbbc1d0cab2557d01cd82ced8017b4e9412",
+        "fileHash": "sha256-0d7ec5e8002712ae4d1598f2fe940706538b36e847474d01ff4b06547769e518",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 181835,
+        "fileSize": 189831,
         "status": 1,
         "language": "tr",
         "authors": [
