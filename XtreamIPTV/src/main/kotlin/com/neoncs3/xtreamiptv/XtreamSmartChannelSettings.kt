@@ -732,8 +732,21 @@ internal object XtreamSmartChannelSettings {
 
         val candidates = mutableListOf<GoogleImageCandidate>()
         val seen = HashSet<String>()
-        for (match in originalPattern.findAll(html)) {
-            val imageUrl = decodeGoogleValue(match.groupValues[1]).trim()
+        val originalMatches = originalPattern.findAll(html).toList()
+        val matches: List<MatchResult> = if (originalMatches.isNotEmpty()) {
+            originalMatches
+        } else {
+            // Some Google result variants expose original image URLs in arrays
+            // instead of the "ou" object field.
+            Regex(
+                "https?://[^\\\"\\\\\\s<>]+\\\\.(?:png|jpe?g|webp)(?:\\\\?[^\\\"\\\\\\s<>]*)?",
+                RegexOption.IGNORE_CASE
+            ).findAll(html).toList()
+        }
+        for (match in matches) {
+            val rawImageUrl = match.groupValues.getOrNull(1).takeIf { !it.isNullOrBlank() }
+                ?: match.value
+            val imageUrl = decodeGoogleValue(rawImageUrl).trim()
             val uri = runCatching { URI(imageUrl) }.getOrNull() ?: continue
             if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") ||
                 uri.host.isNullOrBlank() ||
