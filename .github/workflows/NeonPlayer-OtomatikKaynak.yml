@@ -43,12 +43,27 @@ jobs:
         with:
           packages: "platform-tools"
 
-      - name: Android 37 platformunu ve build tools kur
+      - name: Android 36 platformunu ve build tools kur
         shell: bash
         run: |
           set -euo pipefail
           sdkmanager --licenses </dev/null || true
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: CloudStream derleme SDK'sını mevcut kararlı sürüme uyarla
+        working-directory: cloudstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("gradle/libs.versions.toml")
+          source = p.read_text(encoding="utf-8")
+          old = 'compileSdk = "37"'
+          if old not in source:
+              raise SystemExit("Beklenen compileSdk 37 ayarı bulunamadı")
+          p.write_text(source.replace(old, 'compileSdk = "36"', 1), encoding="utf-8")
+          PY
 
       - name: Gradle ayarla
         uses: gradle/actions/setup-gradle@v5
