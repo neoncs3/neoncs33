@@ -2,19 +2,19 @@ package com.neoncs3.xtreamiptv
 
 import android.app.AlertDialog
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.widget.EditText
+import android.graphics.BitmapFactory
 import android.widget.Toast
-import android.text.InputType
-import android.content.ClipboardManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
@@ -165,8 +165,7 @@ internal object XtreamSmartChannelSettings {
                     "Favorilere kanal ekle",
                     "Kanalları tara • bozuk yayınları bul",
                     "Yinelenen kanalları temizle",
-                    "Google Görseller'de eksik logo ara",
-                    "Katalogdan otomatik logo bul",
+                    "Eksik logoları otomatik bul • Google Görseller",
                     "Alternatif yayın kaynakları"
                 )
             ) { _, index ->
@@ -175,9 +174,8 @@ internal object XtreamSmartChannelSettings {
                     1 -> addFavorite(context)
                     2 -> scanChannels(context)
                     3 -> removeDuplicates(context)
-                    4 -> googleImageLogoSearch(context)
-                    5 -> findMissingLogos(context)
-                    6 -> showAlternativeInfo(context)
+                    4 -> findMissingLogos(context)
+                    5 -> showAlternativeInfo(context)
                 }
             }
             .setNegativeButton("Kapat", null)
@@ -538,229 +536,379 @@ internal object XtreamSmartChannelSettings {
             .show()
     }
 
-    private data class MissingLogoTarget(
-        val kind: String,
-        val name: String,
-        val m3uChannelId: String = "",
-        val profileId: String = "",
-        val streamId: String = ""
+    private data class GoogleImageCandidate(
+        val imageUrl: String,
+        val title: String,
+        val referer: String,
+        val score: Int
     )
 
-    // Google Images is a user-selected fallback; avoid brittle scraping of private result HTML.
-    private fun googleImageLogoSearch(context: Context) {
-        Toast.makeText(context, "Logosu eksik kanallar aranıyor...", Toast.LENGTH_SHORT).show()
-        Thread({
-            val targets = mutableListOf<MissingLogoTarget>()
-            XtreamM3uStore.all(context).filter { it.logo.isBlank() }.forEach { channel ->
-                targets.add(MissingLogoTarget("m3u", channel.name, m3uChannelId = channel.id))
-            }
-            val profile = XtreamProfileStore.active(context)
-            if (profile != null) {
-                runCatching { fetchXtreamChannels(profile) }.getOrDefault(emptyList())
-                    .filter { it.logo.isBlank() &&
-                        XtreamSmartChannelStore.logoOverride(context, profile.id, it.streamId).isNullOrBlank()
-                    }
-                    .forEach { channel ->
-                        targets.add(
-                            MissingLogoTarget(
-                                kind = "xtream",
-                                name = channel.name,
-                                profileId = profile.id,
-                                streamId = channel.streamId
-                            )
-                        )
-                    }
-            }
-            val available = targets.distinctBy {
-                it.kind + "|" + it.profileId + "|" + it.m3uChannelId + "|" + it.streamId
-            }.take(500).sortedBy { it.name.lowercase(Locale.ROOT) }
-            mainHandler.post {
-                if (available.isEmpty()) {
-                    AlertDialog.Builder(context)
-                        .setTitle("Eksik logo bulunamadı")
-                        .setMessage("Mevcut M3U ve aktif Xtream profilindeki kanalların logoları dolu görünüyor.")
-                        .setPositiveButton("Tamam", null)
-                        .show()
-                    return@post
-                }
-                val labels = available.map {
-                    (if (it.kind == "xtream") "XTREAM" else "M3U") + " • " + it.name
-                }.toTypedArray()
-                AlertDialog.Builder(context)
-                    .setTitle("Google'da aranacak kanal • " + available.size)
-                    .setItems(labels) { _, index ->
-                        available.getOrNull(index)?.let { showGoogleLogoActions(context, it) }
-                    }
-                    .setNegativeButton("Geri") { _, _ -> show(context) }
-                    .show()
-            }
-        }, "NeonGoogleLogoSearch").apply {
-            isDaemon = true
-            start()
-        }
-    }
+    private data class DownloadedLogo(
+        val bytes: ByteArray,
+        val mimeType: String
+    )
 
-    private fun showGoogleLogoActions(context: Context, target: MissingLogoTarget) {
-        AlertDialog.Builder(context)
-            .setTitle(target.name)
-            .setMessage("Google Görseller'den uygun kanal logosunu bul. Görselin doğrudan adresini kopyaladıktan sonra buraya geri dönüp kaydedebilirsin.")
-            .setItems(arrayOf("Google Görseller'de ara", "Logo adresini yapıştır ve kaydet")) { _, index ->
-                when (index) {
-                    0 -> {
-                        val query = target.name + " TV kanal logosu PNG"
-                        val searchUrl = "https://www.google.com/search?tbm=isch&q=" +
-                            URLEncoder.encode(query, "UTF-8")
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl)))
-                        }.onFailure {
-                            Toast.makeText(context, "Google Görseller açılamadı.", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    1 -> showGoogleLogoUrlEditor(context, target)
-                }
-            }
-            .setNegativeButton("Geri") { _, _ -> googleImageLogoSearch(context) }
-            .show()
-    }
+    private data class LogoResolution(
+        val channelName: String,
+        val localUri: String,
+        val fromGoogle: Boolean
+    )
 
-    private fun showGoogleLogoUrlEditor(context: Context, target: MissingLogoTarget) {
-        val field = EditText(context).apply {
-            hint = "https://.../kanal-logosu.png"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setSingleLine(true)
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val copied = runCatching {
-                clipboard?.primaryClip?.takeIf { it.itemCount > 0 }
-                    ?.getItemAt(0)?.coerceToText(context)?.toString()
-            }.getOrNull().orEmpty().trim()
-            if (copied.startsWith("http://", true) || copied.startsWith("https://", true)) {
-                setText(copied)
-            }
-        }
-        val dialog = AlertDialog.Builder(context)
-            .setTitle("Logo adresini kaydet")
-            .setMessage("Google Görseller'de resmi açıp doğrudan görsel adresini kopyala. Sayfa adresi yerine PNG, JPG veya WebP görsel adresini kullan.")
-            .setView(field)
-            .setPositiveButton("Kaydet", null)
-            .setNegativeButton("İptal", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val value = field.text.toString().trim()
-                val uri = runCatching { URI(value) }.getOrNull()
-                if (uri == null || uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") ||
-                    uri.host.isNullOrBlank()
-                ) {
-                    Toast.makeText(context, "Geçerli bir doğrudan görsel URL'si gir.", Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-                when (target.kind) {
-                    "m3u" -> {
-                        val channel = XtreamM3uStore.all(context)
-                            .firstOrNull { it.id == target.m3uChannelId }
-                        if (channel == null) {
-                            Toast.makeText(context, "M3U kanalı artık bulunamadı.", Toast.LENGTH_LONG).show()
-                            dialog.dismiss()
-                            return@setOnClickListener
-                        }
-                        XtreamM3uStore.upsert(context, channel.copy(logo = value))
-                    }
-                    "xtream" -> {
-                        XtreamSmartChannelStore.saveLogoOverrides(
-                            context,
-                            mapOf(target.profileId + "|" + target.streamId to value)
-                        )
-                    }
-                }
-                val updatedFavorites = XtreamSmartChannelStore.all(context).map { favorite ->
-                    val matches = if (target.kind == "m3u") {
-                        favorite.kind == "m3u" && favorite.m3uChannelId == target.m3uChannelId
-                    } else {
-                        favorite.kind == "xtream" && favorite.profileId == target.profileId &&
-                            favorite.streamId == target.streamId
-                    }
-                    if (matches) favorite.copy(logo = value) else favorite
-                }
-                XtreamSmartChannelStore.save(context, updatedFavorites)
-                dialog.dismiss()
-                Toast.makeText(context, target.name + " logosu kaydedildi.", Toast.LENGTH_LONG).show()
-            }
-        }
-        dialog.show()
-    }
-
+    /**
+     * Automatically searches Google Images, verifies that result metadata matches
+     * the channel name, downloads a real image, validates its dimensions and keeps
+     * a private local copy. The public iptv-org catalogue is only a fallback.
+     */
     private fun findMissingLogos(context: Context) {
-        Toast.makeText(context, "Kanal logo kataloğu kontrol ediliyor...", Toast.LENGTH_SHORT).show()
-        Thread({
-            val result = runCatching {
-                val logos = downloadLogoIndex()
-                var m3uUpdated = 0
-                val channels = XtreamM3uStore.all(context).map { channel ->
-                    if (channel.logo.isNotBlank()) return@map channel
-                    val logo = logos[XtreamSmartChannelStore.normalizeName(channel.name)]
-                    if (!logo.isNullOrBlank()) {
-                        m3uUpdated++
-                        channel.copy(logo = logo)
-                    } else channel
-                }
-                if (m3uUpdated > 0) XtreamM3uStore.save(context, channels)
+        Toast.makeText(
+            context,
+            "Google Görseller üzerinden eksik kanal logoları otomatik aranıyor...",
+            Toast.LENGTH_LONG
+        ).show()
 
-                var xtreamUpdated = 0
-                val overrides = linkedMapOf<String, String>()
+        Thread({
+            val outcome = runCatching {
+                val m3uChannels = XtreamM3uStore.all(context)
                 val profile = XtreamProfileStore.active(context)
+                val xtreamChannels = profile?.let {
+                    runCatching { fetchXtreamChannels(it) }.getOrDefault(emptyList())
+                }.orEmpty()
+
+                val namesByKey = LinkedHashMap<String, String>()
+                m3uChannels.filter { it.logo.isBlank() }.forEach { channel ->
+                    val key = XtreamSmartChannelStore.normalizeName(channel.name)
+                    if (key.isNotBlank()) namesByKey.putIfAbsent(key, channel.name)
+                }
+                xtreamChannels.filter { channel ->
+                    channel.logo.isBlank() && profile != null &&
+                        XtreamSmartChannelStore.logoOverride(context, profile.id, channel.streamId).isNullOrBlank()
+                }.forEach { channel ->
+                    val key = XtreamSmartChannelStore.normalizeName(channel.name)
+                    if (key.isNotBlank()) namesByKey.putIfAbsent(key, channel.name)
+                }
+
+                if (namesByKey.isEmpty()) {
+                    return@runCatching Triple(0, 0, 0)
+                }
+
+                // This catalogue is downloaded once and used only when Google has
+                // no safe, downloadable result for a particular channel.
+                val catalogue = runCatching { downloadLogoIndex() }.getOrDefault(emptyMap())
+                val targets = namesByKey.values.toList()
+                val pool = Executors.newFixedThreadPool(2)
+                val resolutions = mutableListOf<LogoResolution>()
+                try {
+                    val tasks = targets.map { channelName ->
+                        Callable {
+                            val googleImage = findGoogleLogo(context, channelName)
+                            if (!googleImage.isNullOrBlank()) {
+                                return@Callable LogoResolution(channelName, googleImage, true)
+                            }
+
+                            val fallbackUrl = catalogue[
+                                XtreamSmartChannelStore.normalizeName(channelName)
+                            ]
+                            if (!fallbackUrl.isNullOrBlank()) {
+                                val downloaded = downloadAndValidateLogo(fallbackUrl, "https://iptv-org.github.io/")
+                                val local = downloaded?.let { saveLogoFile(context, channelName, it) }
+                                if (!local.isNullOrBlank()) {
+                                    return@Callable LogoResolution(channelName, local, false)
+                                }
+                            }
+                            null
+                        }
+                    }
+                    pool.invokeAll(tasks).forEach { future ->
+                        runCatching { future.get() }.getOrNull()?.let(resolutions::add)
+                    }
+                } finally {
+                    pool.shutdownNow()
+                }
+
+                val logoByName = resolutions.associateBy {
+                    XtreamSmartChannelStore.normalizeName(it.channelName)
+                }
+                val updatedM3u = m3uChannels.map { channel ->
+                    if (channel.logo.isNotBlank()) channel else {
+                        val local = logoByName[
+                            XtreamSmartChannelStore.normalizeName(channel.name)
+                        ]?.localUri
+                        if (local.isNullOrBlank()) channel else channel.copy(logo = local)
+                    }
+                }
+                XtreamM3uStore.save(context, updatedM3u)
+
+                val overrides = linkedMapOf<String, String>()
                 if (profile != null) {
-                    fetchXtreamChannels(profile).forEach { favorite ->
-                        if (favorite.logo.isBlank() &&
-                            XtreamSmartChannelStore.logoOverride(context, profile.id, favorite.streamId).isNullOrBlank()
+                    xtreamChannels.forEach { channel ->
+                        if (channel.logo.isBlank() &&
+                            XtreamSmartChannelStore.logoOverride(context, profile.id, channel.streamId).isNullOrBlank()
                         ) {
-                            val logo = logos[XtreamSmartChannelStore.normalizeName(favorite.name)]
-                            if (!logo.isNullOrBlank()) {
-                                overrides[profile.id + "|" + favorite.streamId] = logo
-                                xtreamUpdated++
+                            val local = logoByName[
+                                XtreamSmartChannelStore.normalizeName(channel.name)
+                            ]?.localUri
+                            if (!local.isNullOrBlank()) {
+                                overrides[profile.id + "|" + channel.streamId] = local
                             }
                         }
                     }
                 }
                 XtreamSmartChannelStore.saveLogoOverrides(context, overrides)
 
-                val favorites = XtreamSmartChannelStore.all(context).map { favorite ->
+                val updatedFavorites = XtreamSmartChannelStore.all(context).map { favorite ->
                     if (favorite.logo.isNotBlank()) favorite else {
-                        val logo = when (favorite.kind) {
-                            "m3u" -> channels.firstOrNull { it.id == favorite.m3uChannelId }?.logo
-                            "xtream" -> overrides[favorite.profileId + "|" + favorite.streamId]
-                                ?: XtreamSmartChannelStore.logoOverride(context, favorite.profileId, favorite.streamId)
-                            else -> null
-                        }
-                        if (!logo.isNullOrBlank()) favorite.copy(logo = logo) else favorite
+                        val local = logoByName[
+                            XtreamSmartChannelStore.normalizeName(favorite.name)
+                        ]?.localUri
+                        if (local.isNullOrBlank()) favorite else favorite.copy(logo = local)
                     }
                 }
-                XtreamSmartChannelStore.save(context, favorites)
-                Triple(m3uUpdated, xtreamUpdated, logos.size)
-            }.getOrElse { error -> error }
+                XtreamSmartChannelStore.save(context, updatedFavorites)
+
+                val googleCount = resolutions.count { it.fromGoogle }
+                val catalogueCount = resolutions.size - googleCount
+                val missingCount = targets.size - resolutions.size
+                Triple(googleCount, catalogueCount, missingCount)
+            }
+
             mainHandler.post {
-                if (result is Triple<*, *, *>) {
+                outcome.onSuccess { counts ->
                     AlertDialog.Builder(context)
-                        .setTitle("Logo arama tamamlandı")
+                        .setTitle("Otomatik logo araması tamamlandı")
                         .setMessage(
-                            "M3U kanalına eklenen logo: " + result.first + "\n" +
-                                "Xtream kanalına bulunan logo: " + result.second + "\n" +
-                                "Katalogda bulunan kanal adı: " + result.third + "\n\n" +
-                                "Sadece logosu boş olan kanallar güncellendi. Ana sayfayı yenile."
+                            "Google Görseller'den bulunan ve indirilen: " + counts.first + "\n" +
+                                "Yedek katalogdan bulunan: " + counts.second + "\n" +
+                                "Eşleşme bulunamayan: " + counts.third + "\n\n" +
+                                "Bulunan logolar cihazda saklandı ve kanallara otomatik tanımlandı. Ana sayfayı yenile."
                         )
                         .setPositiveButton("Tamam", null)
                         .show()
-                } else {
+                }.onFailure { error ->
                     Toast.makeText(
                         context,
-                        (result as? Exception)?.message ?: "Logo kataloğu okunamadı.",
+                        error.message ?: "Otomatik logo araması başarısız oldu.",
                         Toast.LENGTH_LONG
                     ).show()
                 }
             }
-        }, "NeonSmartLogoSearch").apply {
+        }, "NeonAutomaticGoogleLogoSearch").apply {
             isDaemon = true
             start()
         }
+    }
+
+    private fun findGoogleLogo(context: Context, channelName: String): String? {
+        val candidates = googleImageCandidates(channelName)
+        for (candidate in candidates.take(8)) {
+            val downloaded = downloadAndValidateLogo(candidate.imageUrl, candidate.referer) ?: continue
+            val saved = saveLogoFile(context, channelName, downloaded)
+            if (!saved.isNullOrBlank()) return saved
+        }
+        return null
+    }
+
+    private fun googleImageCandidates(channelName: String): List<GoogleImageCandidate> {
+        val query = channelName + " TV kanal logosu resmi PNG"
+        val searchUrl = "https://www.google.com/search?tbm=isch&hl=tr&safe=active&num=40&q=" +
+            URLEncoder.encode(query, "UTF-8")
+        val html = downloadSearchPage(searchUrl) ?: return emptyList()
+
+        // Google Images includes the original image as the "ou" field and its
+        // page title as "pt". These fields are read from the search result data,
+        // not from the thumbnail URLs hosted on encrypted-tbn*.gstatic.com.
+        val originalPattern = Regex("\"ou\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])+)\"")
+        val titlePattern = Regex("\"pt\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+        val pagePattern = Regex("\"ru\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+        val nameTokens = channelName.lowercase(Locale.ROOT)
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.length > 1 && it !in setOf("tv", "hd", "uhd", "kanal", "channel", "logo", "resmi", "png") }
+
+        val candidates = mutableListOf<GoogleImageCandidate>()
+        val seen = HashSet<String>()
+        for (match in originalPattern.findAll(html)) {
+            val imageUrl = decodeGoogleValue(match.groupValues[1]).trim()
+            val uri = runCatching { URI(imageUrl) }.getOrNull() ?: continue
+            if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") ||
+                uri.host.isNullOrBlank() ||
+                uri.host.contains("encrypted-tbn", true) ||
+                uri.host.endsWith("gstatic.com", true) ||
+                !seen.add(imageUrl)
+            ) continue
+
+            val contextStart = (match.range.first - 2600).coerceAtLeast(0)
+            val contextEnd = (match.range.last + 2600).coerceAtMost(html.length)
+            val resultContext = html.substring(contextStart, contextEnd)
+            val relativePosition = match.range.first - contextStart
+            val title = nearestGoogleField(titlePattern, resultContext, relativePosition)
+            val sourcePage = nearestGoogleField(pagePattern, resultContext, relativePosition)
+                .let(::decodeGoogleValue)
+            val searchable = (
+                title + " " + uri.path.orEmpty() + " " +
+                    runCatching { URI(sourcePage).path.orEmpty() }.getOrDefault("")
+                ).lowercase(Locale.ROOT)
+            val matchedWords = nameTokens.count { token -> searchable.contains(token) }
+            val requiredWords = when {
+                nameTokens.isEmpty() -> 1
+                nameTokens.size <= 2 -> nameTokens.size
+                else -> kotlin.math.ceil(nameTokens.size * 0.65).toInt().coerceAtLeast(2)
+            }
+            if (matchedWords < requiredWords) continue
+
+            val hasLogoHint = Regex("logo|logotype|brand|kanal|channel|png|svg", RegexOption.IGNORE_CASE)
+                .containsMatchIn(title + " " + uri.path.orEmpty())
+            val extensionHint = uri.path.orEmpty().lowercase(Locale.ROOT)
+                .let { it.endsWith(".png") || it.endsWith(".webp") || it.endsWith(".jpg") || it.endsWith(".jpeg") }
+            val score = matchedWords * 20 + (if (hasLogoHint) 12 else 0) + (if (extensionHint) 6 else 0)
+            val referer = sourcePage.takeIf {
+                val ref = runCatching { URI(it) }.getOrNull()
+                ref?.scheme in setOf("http", "https") && !ref.host.isNullOrBlank()
+            } ?: "https://www.google.com/"
+            candidates.add(GoogleImageCandidate(imageUrl, title, referer, score))
+        }
+        return candidates.sortedByDescending { it.score }
+    }
+
+    private fun nearestGoogleField(pattern: Regex, context: String, position: Int): String {
+        return pattern.findAll(context)
+            .minByOrNull { kotlin.math.abs(it.range.first - position) }
+            ?.groupValues?.getOrNull(1)
+            .orEmpty()
+            .let(::decodeGoogleValue)
+    }
+
+    private fun decodeGoogleValue(raw: String): String {
+        return raw
+            .replace("\\u003d", "=")
+            .replace("\\u0026", "&")
+            .replace("\\u003a", ":")
+            .replace("\\u002f", "/")
+            .replace("\\u003c", "<")
+            .replace("\\u003e", ">")
+            .replace("\\/", "/")
+            .replace("\\x3d", "=")
+            .replace("&amp;", "&")
+            .replace("\\", "")
+    }
+
+    private fun downloadSearchPage(url: String): String? {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 9000
+            readTimeout = 12000
+            instanceFollowRedirects = true
+            useCaches = false
+            setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+            setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en-US;q=0.7,en;q=0.6")
+        }
+        return try {
+            val code = connection.responseCode
+            if (code !in 200..299) return null
+            val length = connection.getHeaderFieldLong("Content-Length", -1L)
+            if (length > 4_000_000L) return null
+            connection.inputStream.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 4_000_000) return null
+                    output.write(buffer, 0, count)
+                }
+                output.toString(Charsets.UTF_8.name())
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun downloadAndValidateLogo(url: String, referer: String): DownloadedLogo? {
+        var connection: HttpURLConnection? = null
+        return try {
+            val uri = URI(url)
+            if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                return null
+            }
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 9000
+                readTimeout = 12000
+                instanceFollowRedirects = true
+                useCaches = false
+                setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                )
+                setRequestProperty("Referer", referer)
+                setRequestProperty("Accept", "image/png,image/jpeg,image/webp,image/*;q=0.8,*/*;q=0.5")
+            }
+            val code = connection.responseCode
+            if (code !in 200..299) return null
+            val contentType = connection.contentType.orEmpty().substringBefore(';').trim().lowercase(Locale.ROOT)
+            if (contentType.contains("text/html") || contentType.contains("json") || contentType.contains("svg")) {
+                return null
+            }
+            val declaredLength = connection.getHeaderFieldLong("Content-Length", -1L)
+            if (declaredLength > 5_000_000L) return null
+
+            val output = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 5_000_000) return null
+                    output.write(buffer, 0, count)
+                }
+            }
+            val bytes = output.toByteArray()
+            if (bytes.isEmpty()) return null
+
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            val width = options.outWidth
+            val height = options.outHeight
+            if (width < 48 || height < 32 || width > 4096 || height > 4096) return null
+            val ratio = width.toFloat() / height.toFloat()
+            if (ratio < 0.22f || ratio > 6.0f) return null
+            val imageMime = options.outMimeType?.lowercase(Locale.ROOT)
+                ?: contentType.takeIf { it.startsWith("image/") }
+                ?: return null
+            if (!imageMime.startsWith("image/") || imageMime.contains("svg")) return null
+            DownloadedLogo(bytes, imageMime)
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun saveLogoFile(context: Context, channelName: String, image: DownloadedLogo): String? {
+        return runCatching {
+            val directory = File(context.applicationContext.filesDir, "neon-channel-logos")
+            if (!directory.exists() && !directory.mkdirs()) return null
+            val key = XtreamSmartChannelStore.normalizeName(channelName)
+                .ifBlank { channelName.lowercase(Locale.ROOT) }
+            val hash = Integer.toHexString(key.hashCode())
+            val extension = when (image.mimeType) {
+                "image/png" -> "png"
+                "image/webp" -> "webp"
+                "image/gif" -> "gif"
+                else -> "jpg"
+            }
+            val file = File(directory, "logo-$hash.$extension")
+            FileOutputStream(file, false).use { it.write(image.bytes) }
+            Uri.fromFile(file).toString()
+        }.getOrNull()
     }
 
     private fun downloadLogoIndex(): Map<String, String> {
