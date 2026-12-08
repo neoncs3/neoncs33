@@ -39,7 +39,8 @@ internal data class XtreamProfile(
     val name: String,
     val server: String,
     val username: String,
-    val password: String
+    val password: String,
+    val epgUrl: String = ""
 )
 
 internal object XtreamProfileStore {
@@ -71,7 +72,8 @@ internal object XtreamProfileStore {
                     val server = item.optString("server").takeIf { it.isNotBlank() } ?: continue
                     val username = item.optString("username").takeIf { it.isNotBlank() } ?: continue
                     val password = item.optString("password").takeIf { it.isNotBlank() } ?: continue
-                    add(XtreamProfile(id, name, server, username, password))
+                    val epgUrl = item.optString("epg_url").trim()
+                    add(XtreamProfile(id, name, server, username, password, epgUrl))
                 }
             }
         }.getOrDefault(emptyList())
@@ -99,6 +101,7 @@ internal object XtreamProfileStore {
                     .put("server", profile.server)
                     .put("username", profile.username)
                     .put("password", profile.password)
+                    .put("epg_url", profile.epgUrl)
             )
         }
         prefs(context).edit().putString(PROFILES_KEY, array.toString()).apply()
@@ -425,12 +428,16 @@ internal object XtreamBackupStore {
                 val server = XtreamProfileStore.normalizeServer(item.optString("server"))
                 val username = item.optString("username").trim()
                 val password = item.optString("password")
+                val epgUrl = item.optString("epg_url").trim()
+                val epgUri = if (epgUrl.isBlank()) null else runCatching { URI(epgUrl) }.getOrNull()
                 if (id.isBlank() || !ids.add(id) || name.isBlank() ||
-                    server.isNullOrBlank() || username.isBlank() || password.isBlank()
+                    server.isNullOrBlank() || username.isBlank() || password.isBlank() ||
+                    (epgUrl.isNotBlank() &&
+                        (epgUri == null || epgUri.scheme !in setOf("http", "https") || epgUri.host.isNullOrBlank()))
                 ) {
                     throw IllegalArgumentException("Yedekte eksik veya geçersiz IPTV profil bilgisi var.")
                 }
-                add(XtreamProfile(id, name, server, username, password))
+                add(XtreamProfile(id, name, server, username, password, epgUrl))
             }
         }
 
@@ -500,6 +507,7 @@ internal object XtreamBackupStore {
                             .put("server", profile.server)
                             .put("username", profile.username)
                             .put("password", profile.password)
+                            .put("epg_url", profile.epgUrl)
                     )
                 }
             }.toString())
@@ -1652,6 +1660,11 @@ internal object XtreamProfileSettings {
             existing?.password.orEmpty(),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         )
+        val epgUrlField = addField(
+            "XMLTV EPG URL'si (isteğe bağlı, .xml veya .xml.gz)",
+            existing?.epgUrl.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        )
 
         serverField.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -1686,12 +1699,17 @@ internal object XtreamProfileSettings {
                     .ifBlank { parsedConnection?.username.orEmpty() }
                 val password = passwordField.text.toString()
                     .ifBlank { parsedConnection?.password.orEmpty() }
+                val epgUrl = epgUrlField.text.toString().trim()
+                val epgUri = if (epgUrl.isBlank()) null else runCatching { URI(epgUrl) }.getOrNull()
 
                 val error = when {
                     profileName.isBlank() -> "Profil adı otomatik oluşturulamadı; profil adı gir."
                     server == null -> "Geçerli bir http:// veya https:// sunucu adresi gir."
                     username.isBlank() -> "Kullanıcı adı gir."
                     password.isBlank() -> "Şifre gir."
+                    epgUrl.isNotBlank() &&
+                        (epgUri == null || epgUri.scheme !in setOf("http", "https") || epgUri.host.isNullOrBlank()) ->
+                        "XMLTV EPG adresi geçerli bir http:// veya https:// URL olmalı."
                     else -> null
                 }
 
@@ -1705,7 +1723,8 @@ internal object XtreamProfileSettings {
                     name = profileName,
                     server = server!!,
                     username = username,
-                    password = password
+                    password = password,
+                    epgUrl = epgUrl
                 )
                 val profiles = XtreamProfileStore.all(context).toMutableList()
                 val oldIndex = profiles.indexOfFirst { it.id == saved.id }
