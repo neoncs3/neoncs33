@@ -1207,20 +1207,22 @@ class XtreamIPTVProvider : MainAPI() {
                     }
                 )
             }
-        XtreamRecentChannelStore.record(
-            appContext,
-            XtreamRecentChannel(
-                key = "live:" + route.profileId + ":" + route.id,
-                kind = "live",
-                name = route.title,
-                poster = route.poster,
-                profileId = route.profileId,
-                streamId = route.id,
-                extension = route.extension,
-                directSource = route.directSource,
-                epgId = route.epgId
+        if (urls.isNotEmpty()) {
+            XtreamRecentChannelStore.record(
+                appContext,
+                XtreamRecentChannel(
+                    key = "live:" + route.profileId + ":" + route.id,
+                    kind = "live",
+                    name = route.title,
+                    poster = route.poster,
+                    profileId = route.profileId,
+                    streamId = route.id,
+                    extension = route.extension,
+                    directSource = route.directSource,
+                    epgId = route.epgId
+                )
             )
-        )
+        }
         return urls.isNotEmpty()
     }
 }
