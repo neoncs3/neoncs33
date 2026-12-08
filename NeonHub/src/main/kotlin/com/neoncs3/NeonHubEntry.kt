@@ -6,6 +6,7 @@ import android.widget.Toast
 import com.lagradost.cloudstream3.MainActivity
 import com.lagradost.cloudstream3.plugins.CloudstreamPlugin
 import com.lagradost.cloudstream3.plugins.Plugin
+import com.neoncs3.xtreamiptv.XtreamProfileStore
 
 /**
  * Unified CloudStream entry point.
@@ -17,6 +18,9 @@ import com.lagradost.cloudstream3.plugins.Plugin
 class NeonHubPlugin : Plugin() {
     override fun load(context: Context) {
         super.load(context)
+
+        // Keep Xtream profiles in the same app-private store when accessed from NeonHub.
+        XtreamProfileStore.initialize(context.applicationContext)
 
         // Register every source once; NeonHubController changes the live registry.
         NeonHubController.install(this)
