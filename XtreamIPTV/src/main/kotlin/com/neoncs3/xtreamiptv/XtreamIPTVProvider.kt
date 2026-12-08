@@ -742,6 +742,7 @@ class XtreamIPTVProvider : MainAPI() {
             .ifBlank { (fallbackCategory?.plus(" ") ?: "Kanal ") + id }
         val poster = jsonText(item, "stream_icon", "cover", "logo")
             .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
+            ?: XtreamSmartChannelStore.logoOverride(appContext, profile.id, id)
         val extension = jsonText(item, "container_extension")
             .ifBlank { "ts" }
             .lowercase()
@@ -764,6 +765,34 @@ class XtreamIPTVProvider : MainAPI() {
 
         return newLiveSearchResponse(title, lookupUrl, TvType.Live) {
             posterUrl = poster
+        }
+    }
+
+    private fun createFavoriteResponse(favorite: XtreamSmartFavorite): SearchResponse? {
+        if (favorite.kind == "m3u") {
+            val channel = XtreamM3uStore.all(appContext)
+                .firstOrNull { it.id == favorite.m3uChannelId } ?: return null
+            return createManualM3uResponse(channel)
+        }
+        if (favorite.kind != "xtream") return null
+        val profile = XtreamProfileStore.byId(appContext, favorite.profileId) ?: return null
+        val extension = favorite.extension.ifBlank { "ts" }
+        val lookupUrl = routeLookupUrl(profile, favorite.streamId, extension)
+        routeCache[lookupUrl] = Route(
+            profileId = profile.id,
+            kind = "live",
+            id = favorite.streamId,
+            extension = extension,
+            title = favorite.name,
+            poster = favorite.logo.ifBlank {
+                XtreamSmartChannelStore.logoOverride(appContext, profile.id, favorite.streamId).orEmpty()
+            },
+            directSource = favorite.directSource,
+            epgId = favorite.epgId
+        )
+        return newLiveSearchResponse(favorite.name, lookupUrl, TvType.Live) {
+            posterUrl = favorite.logo.takeIf { it.isNotBlank() }
+                ?: XtreamSmartChannelStore.logoOverride(appContext, profile.id, favorite.streamId)
         }
     }
 
@@ -793,8 +822,11 @@ class XtreamIPTVProvider : MainAPI() {
 
         val streams = apiArray(profile, "get_live_streams")
         val grouped = LinkedHashMap<String, MutableList<JSONObject>>()
+        val seenStreamIds = HashSet<String>()
         for (i in 0 until streams.length()) {
             val item = streams.optJSONObject(i) ?: continue
+            val streamId = jsonText(item, "stream_id", "id")
+            if (streamId.isNotBlank() && !seenStreamIds.add(streamId)) continue
             val categoryId = jsonText(item, "category_id", "categoryId")
             val inlineCategory = jsonText(
                 item,
@@ -882,6 +914,12 @@ class XtreamIPTVProvider : MainAPI() {
                 TvType.Live
             )
             rows.add(0, HomePageList("Xtream Profil Durumu", listOf(errorItem), false))
+        }
+
+        val favoriteItems = XtreamSmartChannelStore.all(appContext)
+            .mapNotNull(::createFavoriteResponse)
+        if (favoriteItems.isNotEmpty()) {
+            rows.add(0, HomePageList("★ Favorilerim", favoriteItems, false))
         }
 
         if (rows.isEmpty()) {
@@ -980,6 +1018,30 @@ class XtreamIPTVProvider : MainAPI() {
                     )
                 }
             )
+            XtreamSmartChannelSettings.alternativeChannels(appContext, route.title, route.id)
+                .forEach { alternative ->
+                    val alternativeUri = runCatching { URI(alternative.url) }.getOrNull() ?: return@forEach
+                    if (alternativeUri.scheme !in setOf("http", "https") || alternativeUri.host.isNullOrBlank()) return@forEach
+                    val alternativeReferer = alternativeUri.scheme + "://" + alternativeUri.authority + "/"
+                    val alternativeHls = alternativeUri.path.orEmpty().endsWith(".m3u8", true)
+                    callback(
+                        newExtractorLink(
+                            source = name,
+                            name = route.title + " (Alternatif • " + alternative.group + ")",
+                            url = alternative.url,
+                            type = if (alternativeHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = alternativeReferer
+                            quality = Qualities.Unknown.value
+                            headers = mapOf(
+                                "User-Agent" to userAgent,
+                                "Referer" to alternativeReferer,
+                                "Accept" to "*/*",
+                                "Connection" to "keep-alive"
+                            )
+                        }
+                    )
+                }
             return true
         }
 
@@ -1048,6 +1110,31 @@ class XtreamIPTVProvider : MainAPI() {
                 }
             )
         }
+        XtreamSmartChannelSettings.alternativeChannels(appContext, route.title)
+            .forEach { alternative ->
+                val alternativeUri = runCatching { URI(alternative.url) }.getOrNull() ?: return@forEach
+                if (alternativeUri.scheme !in setOf("http", "https") || alternativeUri.host.isNullOrBlank()) return@forEach
+                if (urls.containsKey(alternative.url)) return@forEach
+                val alternativeReferer = alternativeUri.scheme + "://" + alternativeUri.authority + "/"
+                val alternativeHls = alternativeUri.path.orEmpty().endsWith(".m3u8", true)
+                callback(
+                    newExtractorLink(
+                        source = name,
+                        name = route.title + " (Alternatif • " + alternative.group + ")",
+                        url = alternative.url,
+                        type = if (alternativeHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                    ) {
+                        this.referer = alternativeReferer
+                        quality = Qualities.Unknown.value
+                        headers = mapOf(
+                            "User-Agent" to userAgent,
+                            "Referer" to alternativeReferer,
+                            "Accept" to "*/*",
+                            "Connection" to "keep-alive"
+                        )
+                    }
+                )
+            }
         return urls.isNotEmpty()
     }
 }
