@@ -895,7 +895,8 @@ internal object XtreamProfileSettings {
         }
         val labels = (profileLabels + listOf(
             "⚙ Ana Sayfa Kategorileri",
-            "Yedekleme / Geri Yükleme"
+            "Yedekleme / Geri Yükleme",
+            "Akıllı Kanal Kontrolü"
         )).toTypedArray()
 
         AlertDialog.Builder(context)
@@ -904,6 +905,7 @@ internal object XtreamProfileSettings {
                 when {
                     index == profiles.size -> showHomeCategorySettings(context)
                     index == profiles.size + 1 -> showBackupRestore(context)
+                    index == profiles.size + 2 -> XtreamSmartChannelSettings.show(context)
                     else -> profiles.getOrNull(index)?.let { showProfileActions(context, it) }
                 }
             }
