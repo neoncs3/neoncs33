@@ -500,14 +500,15 @@ class XtreamIPTVProvider : MainAPI() {
         }
         val dayEnd = dayEndCalendar.timeInMillis / 1000L
 
-        val daily = programmes.filter { programme ->
+        val dayMatches = programmes.filter { programme ->
             if (programme.start == null && programme.end == null) {
                 true
             } else {
                 (programme.start ?: Long.MIN_VALUE) < dayEnd &&
                     (programme.end ?: Long.MAX_VALUE) > dayStart
             }
-        }.sortedBy { it.start ?: Long.MAX_VALUE }.take(36)
+        }.sortedBy { it.start ?: Long.MAX_VALUE }
+        val daily = dayMatches.take(36)
 
         if (daily.isEmpty()) return null
 
@@ -556,7 +557,7 @@ class XtreamIPTVProvider : MainAPI() {
                     append("\n").append(programme.description.take(260))
                 }
             }
-            if (programmes.size > daily.size) {
+            if (dayMatches.size > daily.size) {
                 append("\n\nGünlük rehberde ilk ").append(daily.size).append(" program gösteriliyor.")
             }
         }
