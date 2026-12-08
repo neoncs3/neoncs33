@@ -176,7 +176,8 @@ internal object XtreamSmartChannelSettings {
                     "Kanalları tara • bozuk yayınları bul",
                     "Yinelenen kanalları temizle",
                     "Eksik logoları otomatik bul • Google Görseller",
-                    "Alternatif yayın kaynakları"
+                    "Alternatif yayın kaynakları",
+                    "Son izlenen kanalları temizle"
                 )
             ) { _, index ->
                 when (index) {
@@ -186,9 +187,27 @@ internal object XtreamSmartChannelSettings {
                     3 -> removeDuplicates(context)
                     4 -> findMissingLogos(context)
                     5 -> showAlternativeInfo(context)
+                    6 -> clearRecentChannels(context)
                 }
             }
             .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun clearRecentChannels(context: Context) {
+        val count = XtreamRecentChannelStore.all(context).size
+        if (count == 0) {
+            Toast.makeText(context, "Son izlenen kanal geçmişi zaten boş.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(context)
+            .setTitle("Son izlenen kanallar")
+            .setMessage("$count kanalın geçmiş kaydını silmek istiyor musun? Favoriler ve IPTV profilleri etkilenmez.")
+            .setPositiveButton("Geçmişi temizle") { _, _ ->
+                XtreamRecentChannelStore.clear(context)
+                Toast.makeText(context, "Son izlenen kanal geçmişi temizlendi.", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Vazgeç", null)
             .show()
     }
 
