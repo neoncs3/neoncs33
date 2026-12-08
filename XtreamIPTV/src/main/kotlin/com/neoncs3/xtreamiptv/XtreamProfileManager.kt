@@ -285,11 +285,91 @@ internal object XtreamM3uStore {
             .apply()
     }
 
-    fun upsert(context: Context, channel: XtreamM3uChannel) {
-        val channels = all(context).toMutableList()
-        val index = channels.indexOfFirst { it.id == channel.id }
-        if (index >= 0) channels[index] = channel else channels.add(channel)
-        save(context, channels)
+    data class ImportSummary(val added: Int, val duplicates: Int, val invalid: Int)
+
+    private fun attribute(attributes: String, name: String): String {
+        val escaped = Regex.escape(name)
+        val match = Regex(
+            "(?:^|\\\\s)$escaped\\\\s*=\\\\s*(?:\\\"([^\\\"]*)\\\"|'([^']*)'|([^,\\\\s]*))",
+            RegexOption.IGNORE_CASE
+        ).find(attributes) ?: return ""
+        return (match.groups[1]?.value ?: match.groups[2]?.value ?: match.groups[3]?.value).orEmpty().trim()
+    }
+
+    fun importText(context: Context, rawText: String): ImportSummary {
+        if (rawText.length > 2_000_000) {
+            throw IllegalArgumentException("M3U metni 2 MB sınırını aşıyor.")
+        }
+        val text = rawText.removePrefix("\\uFEFF")
+        if (text.isBlank()) throw IllegalArgumentException("M3U listesi boş.")
+        val existing = all(context).toMutableList()
+        val existingUrls = existing.map { it.url.trim() }.toMutableSet()
+        val importedUrls = HashSet<String>()
+        val addedChannels = mutableListOf<XtreamM3uChannel>()
+        var duplicates = 0
+        var invalid = 0
+        var channelIndex = 0
+        var pendingTitle = ""
+        var pendingLogo = ""
+        var pendingGroup = "Kendi M3U"
+
+        for (lineRaw in text.lineSequence()) {
+            val line = lineRaw.trim().removePrefix("\\uFEFF")
+            if (line.isBlank()) continue
+            when {
+                line.startsWith("#EXTINF:", true) -> {
+                    val info = line.substringAfter(':')
+                    val comma = info.indexOf(',')
+                    val attributes = if (comma >= 0) info.substring(0, comma) else info
+                    val listedTitle = if (comma >= 0) info.substring(comma + 1).trim() else ""
+                    pendingTitle = attribute(attributes, "tvg-name")
+                        .ifBlank { listedTitle }
+                    pendingLogo = attribute(attributes, "tvg-logo")
+                    pendingGroup = attribute(attributes, "group-title")
+                        .ifBlank { "Kendi M3U" }
+                }
+                line.startsWith("#EXTGRP:", true) -> {
+                    pendingGroup = line.substringAfter(':').trim().ifBlank { pendingGroup }
+                }
+                line.startsWith("#") -> Unit
+                else -> {
+                    val uri = runCatching { URI(line) }.getOrNull()
+                    if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                        invalid++
+                    } else {
+                        channelIndex++
+                        val duplicateKey = line.trim()
+                        if (duplicateKey in existingUrls || !importedUrls.add(duplicateKey)) {
+                            duplicates++
+                        } else if (existing.size + addedChannels.size >= 5000) {
+                            invalid++
+                        } else {
+                            val fallbackTitle = uri.path?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                                ?.substringBeforeLast('.')?.replace('_', ' ')
+                                ?.takeIf { it.isNotBlank() }
+                                ?: "Kanal $channelIndex"
+                            addedChannels.add(
+                                XtreamM3uChannel(
+                                    id = UUID.randomUUID().toString(),
+                                    name = pendingTitle.ifBlank { fallbackTitle },
+                                    url = line,
+                                    logo = pendingLogo,
+                                    group = pendingGroup.ifBlank { "Kendi M3U" }
+                                )
+                            )
+                        }
+                    }
+                    pendingTitle = ""
+                    pendingLogo = ""
+                    pendingGroup = "Kendi M3U"
+                }
+            }
+        }
+
+        if (addedChannels.isNotEmpty()) {
+            save(context, existing + addedChannels)
+        }
+        return ImportSummary(addedChannels.size, duplicates, invalid)
     }
 
     fun delete(context: Context, id: String) {
@@ -1383,12 +1463,138 @@ internal object XtreamProfileSettings {
             .setPositiveButton("Kanal Ekle") { _, _ ->
                 showM3uEditor(context, null)
             }
-            .setNeutralButton("M3U'yu Kopyala") { _, _ ->
-                copyM3uToClipboard(context)
+            .setNeutralButton("İçe / Dışa Aktar") { _, _ ->
+                showM3uImportExport(context)
             }
             .setNegativeButton("Geri") { _, _ ->
                 show(context)
             }
+            .show()
+    }
+
+    private fun showM3uImportExport(context: Context) {
+        AlertDialog.Builder(context)
+            .setTitle("M3U Liste İşlemleri")
+            .setItems(
+                arrayOf(
+                    "Panodan M3U içe aktar",
+                    "İnternet adresinden M3U içe aktar",
+                    "M3U listesini panoya kopyala"
+                )
+            ) { _, index ->
+                when (index) {
+                    0 -> importM3uFromClipboard(context)
+                    1 -> importM3uFromUrl(context)
+                    2 -> copyM3uToClipboard(context)
+                }
+            }
+            .setNegativeButton("Geri") { _, _ -> showM3uManager(context) }
+            .show()
+    }
+
+    private fun showM3uImportResult(context: Context, summary: XtreamM3uStore.ImportSummary) {
+        AlertDialog.Builder(context)
+            .setTitle("M3U İçe Aktarma Tamamlandı")
+            .setMessage(
+                "Eklenen kanal: ${summary.added}\n" +
+                    "Tekrar eden kayıt: ${summary.duplicates}\n" +
+                    "Geçersiz / atlanan kayıt: ${summary.invalid}"
+            )
+            .setPositiveButton("Tamam") { _, _ -> showM3uManager(context) }
+            .show()
+    }
+
+    private fun importM3uFromClipboard(context: Context) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val raw = runCatching {
+            clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)?.coerceToText(context)?.toString()
+        }.getOrNull().orEmpty()
+        if (raw.isBlank()) {
+            Toast.makeText(context, "Panoda M3U listesi bulunamadı.", Toast.LENGTH_LONG).show()
+            return
+        }
+        try {
+            val summary = XtreamM3uStore.importText(context, raw)
+            showM3uImportResult(context, summary)
+        } catch (error: Exception) {
+            Toast.makeText(context, error.message ?: "M3U listesi içe aktarılamadı.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importM3uFromUrl(context: Context) {
+        val field = EditText(context).apply {
+            hint = "https://ornek.com/playlist.m3u"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(context)
+            .setTitle("M3U İnternet Adresi")
+            .setView(field)
+            .setPositiveButton("Listeyi Al") { _, _ ->
+                val url = field.text.toString().trim()
+                val uri = runCatching { URI(url) }.getOrNull()
+                if (uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) {
+                    Toast.makeText(context, "Geçerli bir http:// veya https:// adresi gir.", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                Toast.makeText(context, "M3U listesi indiriliyor...", Toast.LENGTH_SHORT).show()
+                Thread({
+                    val result = try {
+                        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "GET"
+                            connectTimeout = 10000
+                            readTimeout = 20000
+                            instanceFollowRedirects = true
+                            useCaches = false
+                            setRequestProperty(
+                                "User-Agent",
+                                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+                            )
+                            setRequestProperty("Accept", "application/vnd.apple.mpegurl,audio/x-mpegurl,text/plain,*/*")
+                        }
+                        val body = try {
+                            val code = connection.responseCode
+                            if (code !in 200..299) throw IllegalStateException("M3U sunucusu HTTP $code yanıtı verdi.")
+                            val size = connection.getHeaderFieldLong("Content-Length", -1L)
+                            if (size > 2_000_000L) throw IllegalStateException("M3U dosyası 2 MB sınırını aşıyor.")
+                            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                                val builder = StringBuilder()
+                                val buffer = CharArray(8192)
+                                while (true) {
+                                    val count = reader.read(buffer)
+                                    if (count < 0) break
+                                    if (builder.length + count > 2_000_000) {
+                                        throw IllegalStateException("M3U dosyası 2 MB sınırını aşıyor.")
+                                    }
+                                    builder.append(buffer, 0, count)
+                                }
+                                builder.toString()
+                            }
+                        } finally {
+                            connection.disconnect()
+                        }
+                        XtreamM3uStore.importText(context, body)
+                    } catch (error: Exception) {
+                        error
+                    }
+                    Handler(Looper.getMainLooper()).post {
+                        if (result is XtreamM3uStore.ImportSummary) {
+                            showM3uImportResult(context, result)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                (result as? Exception)?.message ?: "M3U listesi indirilemedi.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }, "XtreamM3uImport").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            .setNegativeButton("İptal", null)
             .show()
     }
 
