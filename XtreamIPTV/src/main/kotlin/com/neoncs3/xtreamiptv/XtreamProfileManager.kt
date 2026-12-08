@@ -1346,7 +1346,7 @@ internal object XtreamProfileSettings {
                         setRequestProperty("Accept", "application/json, text/plain, */*")
                     }
 
-                    try {
+                    return try {
                         val code = connection.responseCode
                         if (code !in 200..299) {
                             throw IllegalStateException(
