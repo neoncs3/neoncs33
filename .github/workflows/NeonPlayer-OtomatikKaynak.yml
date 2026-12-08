@@ -25,11 +25,11 @@ jobs:
       - name: NeonCS kaynaklarını al
         uses: actions/checkout@v4
 
-      - name: CloudStream uygulama kaynağını sabit sürümde al
+      - name: CloudStream Android 36 uyumlu kaynak sürümünü al
         uses: actions/checkout@v4
         with:
           repository: recloudstream/cloudstream
-          ref: 90b6d99b5361e56d15506e5fb94200c850a6cf49
+          ref: d778befe19751e0de3f815d1afb78d158c08eee5
           path: cloudstream
 
       - name: JDK 17 kur
@@ -49,21 +49,6 @@ jobs:
           set -euo pipefail
           sdkmanager --licenses </dev/null || true
           sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
-
-      - name: CloudStream derleme SDK'sını mevcut kararlı sürüme uyarla
-        working-directory: cloudstream
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("gradle/libs.versions.toml")
-          source = p.read_text(encoding="utf-8")
-          old = 'compileSdk = "37"'
-          if old not in source:
-              raise SystemExit("Beklenen compileSdk 37 ayarı bulunamadı")
-          p.write_text(source.replace(old, 'compileSdk = "36"', 1), encoding="utf-8")
-          PY
 
       - name: Gradle ayarla
         uses: gradle/actions/setup-gradle@v5
