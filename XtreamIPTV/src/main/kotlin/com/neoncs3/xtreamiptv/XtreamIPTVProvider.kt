@@ -329,7 +329,8 @@ class XtreamIPTVProvider : MainAPI() {
         val title: String,
         val description: String,
         val start: Long?,
-        val end: Long?
+        val end: Long?,
+        val nowPlaying: Boolean = false
     )
 
     private fun xmltvTimestamp(raw: String): Long? {
@@ -477,6 +478,90 @@ class XtreamIPTVProvider : MainAPI() {
         return output.sortedBy { it.start ?: Long.MAX_VALUE }
     }
 
+    /**
+     * Builds a complete local-day guide. XMLTV and Xtream short-EPG data use
+     * the same renderer so programme times, current/next state and daily rows
+     * stay consistent regardless of the source.
+     */
+    private fun dailyEpgPlot(programmes: List<XmltvProgramme>): String? {
+        if (programmes.isEmpty()) return null
+
+        val now = System.currentTimeMillis() / 1000L
+        val dayStartCalendar = java.util.Calendar.getInstance().apply {
+            timeInMillis = now * 1000L
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val dayStart = dayStartCalendar.timeInMillis / 1000L
+        val dayEndCalendar = (dayStartCalendar.clone() as java.util.Calendar).apply {
+            add(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        val dayEnd = dayEndCalendar.timeInMillis / 1000L
+
+        val daily = programmes.filter { programme ->
+            if (programme.start == null && programme.end == null) {
+                true
+            } else {
+                (programme.start ?: Long.MIN_VALUE) < dayEnd &&
+                    (programme.end ?: Long.MAX_VALUE) > dayStart
+            }
+        }.sortedBy { it.start ?: Long.MAX_VALUE }.take(36)
+
+        if (daily.isEmpty()) return null
+
+        val active = daily.firstOrNull { programme ->
+            programme.nowPlaying ||
+                (programme.start != null && programme.end != null &&
+                    now >= programme.start && now < programme.end)
+        }
+        val next = daily.firstOrNull { programme ->
+            programme !== active && programme.start != null && programme.start > now
+        }
+
+        fun timeLabel(timestamp: Long?): String =
+            timestamp?.let {
+                java.text.SimpleDateFormat("HH:mm", java.util.Locale("tr", "TR"))
+                    .format(java.util.Date(it * 1000L))
+            }.orEmpty()
+
+        val dateLabel = java.text.SimpleDateFormat(
+            "EEEE, d MMMM yyyy",
+            java.util.Locale("tr", "TR")
+        ).format(java.util.Date(dayStart * 1000L))
+
+        return buildString {
+            append("GÜNLÜK YAYIN AKIŞI • ").append(dateLabel)
+            append("\nŞU AN ve SIRADAKİ programlar saatleriyle listelenir.")
+            daily.forEach { programme ->
+                append("\n\n")
+                val status = when {
+                    programme === active -> "ŞU AN"
+                    programme === next -> "SIRADAKİ"
+                    programme.end != null && programme.end <= now -> "YAYINLANDI"
+                    else -> "PROGRAM"
+                }
+                append(status)
+                val startLabel = timeLabel(programme.start)
+                val endLabel = timeLabel(programme.end)
+                if (startLabel.isNotBlank()) {
+                    append(" • ").append(startLabel)
+                    if (endLabel.isNotBlank()) append("–").append(endLabel)
+                } else if (endLabel.isNotBlank()) {
+                    append(" • –").append(endLabel)
+                }
+                append("\n").append(programme.title)
+                if (programme.description.isNotBlank()) {
+                    append("\n").append(programme.description.take(260))
+                }
+            }
+            if (programmes.size > daily.size) {
+                append("\n\nGünlük rehberde ilk ").append(daily.size).append(" program gösteriliyor.")
+            }
+        }
+    }
+
     private fun externalXmltvPlot(profile: XtreamProfile, epgId: String): String? {
         if (profile.epgUrl.isBlank() || epgId.isBlank()) return null
         val key = profile.id + "|" + profile.epgUrl + "|" + epgId
@@ -484,42 +569,7 @@ class XtreamIPTVProvider : MainAPI() {
         xmltvPlotCache[key]?.takeIf { nowMillis - it.savedAt < xmltvPlotCacheTtlMs }
             ?.let { return it.body.takeIf { body -> body.isNotBlank() } }
 
-        val programmes = xmltvProgrammes(profile, epgId)
-        val now = System.currentTimeMillis() / 1000L
-        val active = programmes.firstOrNull {
-            it.start != null && it.end != null && now >= it.start && now < it.end
-        }
-        val upcoming = programmes.filter {
-            it !== active && (it.start == null || it.start > now)
-        }.take(8)
-        val selected = (listOfNotNull(active) + upcoming).take(9)
-        val plot = if (selected.isEmpty()) {
-            ""
-        } else {
-            fun timeLabel(timestamp: Long?): String =
-                timestamp?.let {
-                    java.text.SimpleDateFormat("HH:mm", java.util.Locale("tr", "TR"))
-                        .format(java.util.Date(it * 1000L))
-                }.orEmpty()
-
-            buildString {
-                append("XMLTV YAYIN REHBERİ")
-                selected.forEachIndexed { index, programme ->
-                    append("\n\n")
-                    append(if (programme === active) "ŞU AN" else if (index == 0) "SIRADAKİ" else "PROGRAM")
-                    val start = timeLabel(programme.start)
-                    val end = timeLabel(programme.end)
-                    if (start.isNotBlank()) {
-                        append(" • ").append(start)
-                        if (end.isNotBlank()) append("–").append(end)
-                    }
-                    append("\n").append(programme.title)
-                    if (programme.description.isNotBlank()) {
-                        append("\n").append(programme.description.take(420))
-                    }
-                }
-            }
-        }
+        val plot = dailyEpgPlot(xmltvProgrammes(profile, epgId)).orEmpty()
         xmltvPlotCache[key] = CacheItem(nowMillis, plot)
         return plot.takeIf { it.isNotBlank() }
     }
@@ -537,20 +587,11 @@ class XtreamIPTVProvider : MainAPI() {
             apiArray(
                 profile,
                 "get_short_epg",
-                mapOf("stream_id" to streamId, "limit" to "8")
+                mapOf("stream_id" to streamId, "limit" to "48")
             )
         }.getOrNull() ?: return null
 
-        data class Program(
-            val title: String,
-            val description: String,
-            val start: Long?,
-            val end: Long?,
-            val nowPlaying: Boolean
-        )
-
-        val now = System.currentTimeMillis() / 1000L
-        val programs = buildList {
+        val programmes = buildList {
             for (index in 0 until listings.length()) {
                 val item = listings.optJSONObject(index) ?: continue
                 val title = decodeEpgText(jsonText(item, "title", "name", "program_title"))
@@ -567,50 +608,11 @@ class XtreamIPTVProvider : MainAPI() {
                 val nowPlaying = item.optBoolean("now_playing", false) ||
                     item.optString("now_playing").equals("1", true) ||
                     item.optString("is_now").equals("true", true)
-                add(Program(title, description, start, end, nowPlaying))
+                add(XmltvProgramme(title, description, start, end, nowPlaying))
             }
         }.sortedBy { it.start ?: Long.MAX_VALUE }
 
-        if (programs.isEmpty()) return null
-
-        val active = programs.firstOrNull { program ->
-            (program.start != null && program.end != null &&
-                now >= program.start && now < program.end) || program.nowPlaying
-        }
-        val upcoming = programs.filter { program ->
-            program !== active && (program.start == null || program.start > now)
-        }.take(4)
-        val selected = (listOfNotNull(active) + upcoming).take(5)
-        if (selected.isEmpty()) return null
-
-        fun timeLabel(timestamp: Long?): String =
-            timestamp?.let {
-                java.text.SimpleDateFormat("HH:mm", java.util.Locale("tr", "TR"))
-                    .format(java.util.Date(it * 1000L))
-            }.orEmpty()
-
-        return buildString {
-            append("YAYIN AKIŞI")
-            selected.forEachIndexed { index, program ->
-                append("\n\n")
-                val status = when {
-                    program === active -> "ŞU AN"
-                    index == 0 || program.start != null -> "SIRADAKİ"
-                    else -> "PROGRAM"
-                }
-                append(status)
-                val startLabel = timeLabel(program.start)
-                val endLabel = timeLabel(program.end)
-                if (startLabel.isNotBlank()) {
-                    append(" • ").append(startLabel)
-                    if (endLabel.isNotBlank()) append("–").append(endLabel)
-                }
-                append("\n").append(program.title)
-                if (program.description.isNotBlank()) {
-                    append("\n").append(program.description.take(420))
-                }
-            }
-        }
+        return dailyEpgPlot(programmes)
     }
 
     private suspend fun apiArray(
