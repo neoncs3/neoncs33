@@ -22,6 +22,20 @@ import java.net.SocketTimeoutException
 import java.io.IOException
 import javax.net.ssl.SSLException
 
+private const val NEON_AUTO_LIVE_FALLBACK_PREFIX = "NEONLIVEAUTO1:"
+
+private fun isAutoHlsUrl(url: String): Boolean {
+    val cleanUrl = url.substringBefore("?").substringBefore("#")
+    return cleanUrl.endsWith(".m3u8", true) ||
+        url.substringAfter("?", "").contains(".m3u8", true)
+}
+
+private fun encodeNeonAutoFallback(candidates: List<Pair<String, String>>): String {
+    return NEON_AUTO_LIVE_FALLBACK_PREFIX + candidates.drop(1).joinToString("\n") { (url, referer) ->
+        Uri.encode(url) + "|" + Uri.encode(referer)
+    }
+}
+
 class XtreamIPTVProvider : MainAPI() {
     private val appContext: Context
         get() = XtreamProfileStore.context()
@@ -1058,50 +1072,39 @@ class XtreamIPTVProvider : MainAPI() {
             val directUrl = route.directSource
             val streamUri = runCatching { URI(directUrl) }.getOrNull() ?: return false
             if (streamUri.scheme !in setOf("http", "https") || streamUri.host.isNullOrBlank()) return false
-            val isHls = streamUri.path.orEmpty().endsWith(".m3u8", true) ||
-                streamUri.rawQuery.orEmpty().contains(".m3u8", true)
             val referer = streamUri.scheme + "://" + streamUri.authority + "/"
-            callback(
-                newExtractorLink(
-                    source = name,
-                    name = route.title + if (isHls) " (HLS)" else " (M3U)",
-                    url = directUrl,
-                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                ) {
-                    this.referer = referer
-                    quality = Qualities.Unknown.value
-                    headers = mapOf(
-                        "User-Agent" to userAgent,
-                        "Referer" to referer,
-                        "Accept" to "*/*",
-                        "Connection" to "keep-alive"
-                    )
-                }
-            )
+            val candidates = linkedMapOf<String, String>()
+            candidates[directUrl] = referer
+
             XtreamSmartChannelSettings.alternativeChannels(appContext, route.title, route.id)
                 .forEach { alternative ->
                     val alternativeUri = runCatching { URI(alternative.url) }.getOrNull() ?: return@forEach
                     if (alternativeUri.scheme !in setOf("http", "https") || alternativeUri.host.isNullOrBlank()) return@forEach
-                    val alternativeReferer = alternativeUri.scheme + "://" + alternativeUri.authority + "/"
-                    val alternativeHls = alternativeUri.path.orEmpty().endsWith(".m3u8", true)
-                    callback(
-                        newExtractorLink(
-                            source = name,
-                            name = route.title + " (Alternatif • " + alternative.group + ")",
-                            url = alternative.url,
-                            type = if (alternativeHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                        ) {
-                            this.referer = alternativeReferer
-                            quality = Qualities.Unknown.value
-                            headers = mapOf(
-                                "User-Agent" to userAgent,
-                                "Referer" to alternativeReferer,
-                                "Accept" to "*/*",
-                                "Connection" to "keep-alive"
-                            )
-                        }
+                    candidates.putIfAbsent(
+                        alternative.url,
+                        alternativeUri.scheme + "://" + alternativeUri.authority + "/"
                     )
                 }
+
+            val primary = candidates.entries.firstOrNull() ?: return false
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = route.title + " (Otomatik)",
+                    url = primary.key,
+                    type = if (isAutoHlsUrl(primary.key)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = primary.value
+                    quality = Qualities.Unknown.value
+                    headers = mapOf(
+                        "User-Agent" to userAgent,
+                        "Referer" to primary.value,
+                        "Accept" to "*/*",
+                        "Connection" to "keep-alive"
+                    )
+                    extractorData = encodeNeonAutoFallback(candidates.entries.map { it.key to it.value })
+                }
+            )
             XtreamRecentChannelStore.record(
                 appContext,
                 XtreamRecentChannel(
@@ -1155,58 +1158,38 @@ class XtreamIPTVProvider : MainAPI() {
             )
         }
 
-        urls.forEach { (streamUrl, referer) ->
-            val cleanUrl = streamUrl.substringBefore("?").substringBefore("#")
-            val isHls = cleanUrl.endsWith(".m3u8", true)
-            val label = when {
-                streamUrl == route.directSource -> "Doğrudan"
-                isHls -> "HLS"
-                cleanUrl.endsWith(".ts", true) -> "TS"
-                else -> "Otomatik"
-            }
-            callback(
-                newExtractorLink(
-                    source = name,
-                    name = route.title + " (" + label + ")",
-                    url = streamUrl,
-                    type = if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                ) {
-                    this.referer = referer
-                    quality = Qualities.Unknown.value
-                    headers = mapOf(
-                        "User-Agent" to userAgent,
-                        "Referer" to referer,
-                        "Accept" to "*/*",
-                        "Connection" to "keep-alive"
-                    )
-                }
-            )
-        }
         XtreamSmartChannelSettings.alternativeChannels(appContext, route.title)
             .forEach { alternative ->
                 val alternativeUri = runCatching { URI(alternative.url) }.getOrNull() ?: return@forEach
                 if (alternativeUri.scheme !in setOf("http", "https") || alternativeUri.host.isNullOrBlank()) return@forEach
-                if (urls.containsKey(alternative.url)) return@forEach
-                val alternativeReferer = alternativeUri.scheme + "://" + alternativeUri.authority + "/"
-                val alternativeHls = alternativeUri.path.orEmpty().endsWith(".m3u8", true)
-                callback(
-                    newExtractorLink(
-                        source = name,
-                        name = route.title + " (Alternatif • " + alternative.group + ")",
-                        url = alternative.url,
-                        type = if (alternativeHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
-                    ) {
-                        this.referer = alternativeReferer
-                        quality = Qualities.Unknown.value
-                        headers = mapOf(
-                            "User-Agent" to userAgent,
-                            "Referer" to alternativeReferer,
-                            "Accept" to "*/*",
-                            "Connection" to "keep-alive"
-                        )
-                    }
-                )
+                if (!urls.containsKey(alternative.url)) {
+                    urls[alternative.url] =
+                        alternativeUri.scheme + "://" + alternativeUri.authority + "/"
+                }
             }
+
+        val candidates = urls.entries.map { it.key to it.value }
+        val primary = candidates.firstOrNull()
+        if (primary != null) {
+            callback(
+                newExtractorLink(
+                    source = name,
+                    name = route.title + " (Otomatik)",
+                    url = primary.first,
+                    type = if (isAutoHlsUrl(primary.first)) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                ) {
+                    this.referer = primary.second
+                    quality = Qualities.Unknown.value
+                    headers = mapOf(
+                        "User-Agent" to userAgent,
+                        "Referer" to primary.second,
+                        "Accept" to "*/*",
+                        "Connection" to "keep-alive"
+                    )
+                    extractorData = encodeNeonAutoFallback(candidates)
+                }
+            )
+        }
         if (urls.isNotEmpty()) {
             XtreamRecentChannelStore.record(
                 appContext,
