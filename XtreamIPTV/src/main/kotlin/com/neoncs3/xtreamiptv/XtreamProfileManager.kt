@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.net.Uri
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.Handler
@@ -357,6 +358,174 @@ internal object XtreamHomeCategoryStore {
     }
 }
 
+internal object XtreamBackupStore {
+    private const val PREFS = "neon_xtream_iptv_profiles"
+    private const val FORMAT = "NeonXtreamIPTVBackup"
+
+    data class Summary(
+        val profileCount: Int,
+        val channelCount: Int,
+        val hiddenCategoryCount: Int
+    )
+
+    private data class Snapshot(
+        val profiles: List<XtreamProfile>,
+        val activeProfileId: String?,
+        val channels: List<XtreamM3uChannel>,
+        val hiddenCategories: Set<String>,
+        val categoryCache: JSONObject
+    )
+
+    fun create(context: Context): String {
+        val values = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .all
+        val profiles = runCatching {
+            JSONArray(values["profiles"] as? String ?: "[]")
+        }.getOrDefault(JSONArray())
+        val channels = runCatching {
+            JSONArray(values["manual_m3u_channels"] as? String ?: "[]")
+        }.getOrDefault(JSONArray())
+        val hidden = (values["hidden_home_categories"] as? Set<*>)
+            ?.mapNotNull { it as? String }
+            ?: emptyList()
+        val cache = runCatching {
+            JSONObject(values["home_category_cache"] as? String ?: "{}")
+        }.getOrDefault(JSONObject())
+
+        return JSONObject()
+            .put("format", FORMAT)
+            .put("version", 1)
+            .put("created_at", System.currentTimeMillis())
+            .put("profiles", profiles)
+            .put("active_profile", values["active_profile"] as? String ?: "")
+            .put("m3u_channels", channels)
+            .put("hidden_categories", JSONArray(hidden))
+            .put("home_category_cache", cache)
+            .toString(2)
+    }
+
+    private fun parse(raw: String): Snapshot {
+        val root = runCatching { JSONObject(raw) }.getOrElse {
+            throw IllegalArgumentException("Yedek metni geçerli JSON değil.")
+        }
+        if (root.optString("format") != FORMAT || root.optInt("version") != 1) {
+            throw IllegalArgumentException("Bu dosya desteklenen Neon Xtream yedeği değil.")
+        }
+
+        val profileArray = root.optJSONArray("profiles")
+            ?: throw IllegalArgumentException("Yedekte IPTV profil listesi bulunamadı.")
+        val profiles = buildList {
+            val ids = HashSet<String>()
+            for (index in 0 until profileArray.length()) {
+                val item = profileArray.optJSONObject(index)
+                    ?: throw IllegalArgumentException("Yedekte bozuk profil kaydı var.")
+                val id = item.optString("id").trim()
+                val name = item.optString("name").trim()
+                val server = XtreamProfileStore.normalizeServer(item.optString("server"))
+                val username = item.optString("username").trim()
+                val password = item.optString("password")
+                if (id.isBlank() || !ids.add(id) || name.isBlank() ||
+                    server.isNullOrBlank() || username.isBlank() || password.isBlank()
+                ) {
+                    throw IllegalArgumentException("Yedekte eksik veya geçersiz IPTV profil bilgisi var.")
+                }
+                add(XtreamProfile(id, name, server, username, password))
+            }
+        }
+
+        val channelArray = root.optJSONArray("m3u_channels")
+            ?: throw IllegalArgumentException("Yedekte M3U kanal listesi bulunamadı.")
+        val channels = buildList {
+            val ids = HashSet<String>()
+            for (index in 0 until channelArray.length()) {
+                val item = channelArray.optJSONObject(index)
+                    ?: throw IllegalArgumentException("Yedekte bozuk M3U kanal kaydı var.")
+                val id = item.optString("id").trim()
+                val name = item.optString("name").trim()
+                val url = item.optString("url").trim()
+                val uri = runCatching { URI(url) }.getOrNull()
+                if (id.isBlank() || !ids.add(id) || name.isBlank() ||
+                    uri == null || uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()
+                ) {
+                    throw IllegalArgumentException("Yedekte geçersiz M3U kanal adresi veya bilgisi var.")
+                }
+                add(
+                    XtreamM3uChannel(
+                        id = id,
+                        name = name,
+                        url = url,
+                        logo = item.optString("logo"),
+                        group = item.optString("group").ifBlank { "Kendi M3U" }
+                    )
+                )
+            }
+        }
+
+        val hiddenArray = root.optJSONArray("hidden_categories") ?: JSONArray()
+        val hidden = buildSet {
+            for (index in 0 until hiddenArray.length()) {
+                hiddenArray.optString(index).trim().takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }
+        val cache = root.optJSONObject("home_category_cache") ?: JSONObject()
+        val requestedActive = root.optString("active_profile").takeIf { it.isNotBlank() }
+        val active = profiles.firstOrNull { it.id == requestedActive }?.id
+            ?: profiles.firstOrNull()?.id
+
+        return Snapshot(profiles, active, channels, hidden, cache)
+    }
+
+    fun inspect(raw: String): Summary {
+        val snapshot = parse(raw)
+        return Summary(
+            profileCount = snapshot.profiles.size,
+            channelCount = snapshot.channels.size,
+            hiddenCategoryCount = snapshot.hiddenCategories.size
+        )
+    }
+
+    fun restore(context: Context, raw: String): Summary {
+        val snapshot = parse(raw)
+        val editor = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .putString("profiles", JSONArray().apply {
+                snapshot.profiles.forEach { profile ->
+                    put(
+                        JSONObject()
+                            .put("id", profile.id)
+                            .put("name", profile.name)
+                            .put("server", profile.server)
+                            .put("username", profile.username)
+                            .put("password", profile.password)
+                    )
+                }
+            }.toString())
+            .putString("active_profile", snapshot.activeProfileId)
+            .putString("manual_m3u_channels", JSONArray().apply {
+                snapshot.channels.forEach { channel ->
+                    put(
+                        JSONObject()
+                            .put("id", channel.id)
+                            .put("name", channel.name)
+                            .put("url", channel.url)
+                            .put("logo", channel.logo)
+                            .put("group", channel.group)
+                    )
+                }
+            }.toString())
+            .putStringSet("hidden_home_categories", HashSet(snapshot.hiddenCategories))
+            .putString("home_category_cache", snapshot.categoryCache.toString())
+
+        if (!editor.commit()) {
+            throw IllegalStateException("Yedek verileri cihaza kaydedilemedi.")
+        }
+        return inspect(raw)
+    }
+}
+
 internal object XtreamProfileSettings {
     fun show(context: Context) {
         val profiles = XtreamProfileStore.all(context)
@@ -366,15 +535,18 @@ internal object XtreamProfileSettings {
             val host = runCatching { URI(profile.server).host }.getOrNull().orEmpty()
             "$marker${profile.name}  •  $host"
         }
-        val labels = (profileLabels + "⚙ Ana Sayfa Kategorileri").toTypedArray()
+        val labels = (profileLabels + listOf(
+            "⚙ Ana Sayfa Kategorileri",
+            "Yedekleme / Geri Yükleme"
+        )).toTypedArray()
 
         AlertDialog.Builder(context)
             .setTitle("Xtream IPTV • Profiller")
             .setItems(labels) { _, index ->
-                if (index == profiles.size) {
-                    showHomeCategorySettings(context)
-                } else {
-                    profiles.getOrNull(index)?.let { showProfileActions(context, it) }
+                when {
+                    index == profiles.size -> showHomeCategorySettings(context)
+                    index == profiles.size + 1 -> showBackupRestore(context)
+                    else -> profiles.getOrNull(index)?.let { showProfileActions(context, it) }
                 }
             }
             .setPositiveButton("Profil Ekle") { _, _ ->
@@ -387,6 +559,93 @@ internal object XtreamProfileSettings {
             .show()
     }
 
+
+    private fun showBackupRestore(context: Context) {
+        AlertDialog.Builder(context)
+            .setTitle("IPTV Yedekleme")
+            .setItems(
+                arrayOf(
+                    "Yedek oluştur • Panoya kopyala",
+                    "Yedekten geri yükle • Panodan al"
+                )
+            ) { _, index ->
+                when (index) {
+                    0 -> {
+                        AlertDialog.Builder(context)
+                            .setTitle("Yedek güvenliği")
+                            .setMessage(
+                                "Yedek; IPTV kullanıcı adlarını, şifrelerini, sunucu adreslerini, " +
+                                    "M3U kanallarını ve kategori tercihlerini içerir. Şifrelenmez. " +
+                                    "Yalnızca güvenli bir yere kaydet ve kimseyle paylaşma."
+                            )
+                            .setPositiveButton("Yedeği kopyala") { _, _ ->
+                                val backup = XtreamBackupStore.create(context)
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                clipboard.setPrimaryClip(
+                                    ClipData.newPlainText("Neon Xtream IPTV yedeği", backup)
+                                )
+                                Toast.makeText(
+                                    context,
+                                    "Yedek panoya kopyalandı. Güvenli bir yere kaydet.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                            .setNegativeButton("İptal", null)
+                            .show()
+                    }
+                    1 -> restoreBackupFromClipboard(context)
+                }
+            }
+            .setNegativeButton("Geri") { _, _ -> show(context) }
+            .show()
+    }
+
+    private fun restoreBackupFromClipboard(context: Context) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val raw = runCatching {
+            clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)?.coerceToText(context)?.toString()
+        }.getOrNull().orEmpty()
+        if (raw.isBlank()) {
+            Toast.makeText(context, "Panoda geri yüklenecek bir yedek bulunamadı.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val summary = try {
+            XtreamBackupStore.inspect(raw)
+        } catch (error: Exception) {
+            Toast.makeText(
+                context,
+                error.message ?: "Yedek dosyası okunamadı.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        AlertDialog.Builder(context)
+            .setTitle("Yedek geri yüklensin mi?")
+            .setMessage(
+                "Yedekte ${summary.profileCount} IPTV profili, ${summary.channelCount} M3U kanalı " +
+                    "ve ${summary.hiddenCategoryCount} gizli kategori tercihi var.\n\n" +
+                    "Bu işlem cihazdaki mevcut IPTV profillerini, M3U kanallarını ve kategori tercihlerini " +
+                    "yedekteki verilerle değiştirir. Devam etmek istiyor musun?"
+            )
+            .setPositiveButton("Geri Yükle") { _, _ ->
+                try {
+                    XtreamBackupStore.restore(context, raw)
+                    Toast.makeText(context, "IPTV yedeği geri yüklendi.", Toast.LENGTH_LONG).show()
+                    show(context)
+                } catch (error: Exception) {
+                    Toast.makeText(
+                        context,
+                        error.message ?: "Yedek geri yüklenemedi.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
 
     private fun showHomeCategorySettings(context: Context) {
         val categories = LinkedHashMap<String, String>()
