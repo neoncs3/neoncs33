@@ -183,7 +183,17 @@ internal object XtreamProfileStore {
                 username.endsWith(".php", true) || password.endsWith(".php", true)
             ) return null
 
-            val prefix = if (routePrefixIndex >= 0) parts.take(routePrefixIndex) else emptyList()
+            val prefix = if (routePrefixIndex >= 0) {
+                // /iptv/USER/PASS is commonly a custom API base path, while
+                // /live, /movie and /series are media routes below the server root.
+                if (parts[routePrefixIndex].equals("iptv", ignoreCase = true)) {
+                    parts.take(routePrefixIndex + 1)
+                } else {
+                    parts.take(routePrefixIndex)
+                }
+            } else {
+                emptyList()
+            }
             val basePath = if (prefix.isEmpty()) "" else "/" + prefix.joinToString("/")
             val server = URI(scheme, null, uri.host, uri.port, basePath, null, null)
                 .toASCIIString().trimEnd('/')
