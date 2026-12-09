@@ -1083,7 +1083,7 @@ class XtreamIPTVProvider : MainAPI() {
 
         if (full != null) {
             for (index in 0 until full.length()) {
-                full.optJSONObject(index)?.let(::append)
+                full.optJSONObject(index)?.let { append(it) }
             }
         }
         results.filterNotNull().forEach { (categoryId, items) ->
