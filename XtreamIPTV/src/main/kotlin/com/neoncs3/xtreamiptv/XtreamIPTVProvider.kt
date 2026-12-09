@@ -1189,8 +1189,11 @@ class XtreamIPTVProvider : MainAPI() {
             )
         }
 
-        XtreamHomeCategoryStore.migrateLegacyXtream(appContext, profile.id, grouped.keys)
-        XtreamHomeCategoryStore.rememberXtream(appContext, profile.id, grouped.keys)
+        // Keep every category name advertised by the panel in the settings cache,
+        // not only groups that happened to appear in the first stream response.
+        val knownCategoryNames = (categoryRows.map { it.second } + grouped.keys).distinct()
+        XtreamHomeCategoryStore.migrateLegacyXtream(appContext, profile.id, knownCategoryNames)
+        XtreamHomeCategoryStore.rememberXtream(appContext, profile.id, knownCategoryNames)
 
         val offset = (page.coerceAtLeast(1) - 1) * pageSize
         val rows = mutableListOf<HomePageList>()
