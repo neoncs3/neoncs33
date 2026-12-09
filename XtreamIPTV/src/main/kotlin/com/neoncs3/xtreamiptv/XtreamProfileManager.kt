@@ -136,15 +136,28 @@ internal object XtreamProfileStore {
      *   https://host/movie/user/password/streamId.mp4
      *   https://host/player_api.php?username=...&password=...
      *
-     * "iptv", "live", "movie", "series" and "timeshift" are route names,
-     * not part of the API base URL. Any path before the route is preserved.
+     * /iptv/USER/PASS is treated as a possible custom API base path.
+     * /live, /movie, /series and /timeshift are media routes below their base.
+     * The API client verifies custom paths against the host root before use.
      */
     fun parseConnectionUrl(raw: String): ParsedConnection? {
         return runCatching {
             val value = raw.trim().let { if (it.contains("://")) it else "http://$it" }
             val uri = URI(value)
             val scheme = uri.scheme?.lowercase() ?: return null
-            if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank() || uri.rawUserInfo != null) {
+            if (scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) return null
+
+            // Also accept http://USER:PASS@HOST/ input without keeping userinfo
+            // in the saved server URL.
+            uri.rawUserInfo?.let { userInfo ->
+                val credentials = userInfo.split(":", limit = 2)
+                if (credentials.size == 2 && credentials[0].isNotBlank() && credentials[1].isNotBlank()) {
+                    val username = Uri.decode(credentials[0])
+                    val password = Uri.decode(credentials[1])
+                    val server = URI(scheme, null, uri.host, uri.port, uri.path.orEmpty().trimEnd('/'), null, null)
+                        .toASCIIString().trimEnd('/')
+                    return ParsedConnection(server, username, password)
+                }
                 return null
             }
 
