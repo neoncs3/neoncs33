@@ -198,7 +198,7 @@ internal object XtreamApiCompat {
 
         fun attribute(source: String, name: String): String {
             val pattern = Regex(
-                """(?:^|\\s)$name\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^,\\s]*))""",
+                """(?:^|\s)$name\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\s]*))""",
                 RegexOption.IGNORE_CASE
             )
             val match = pattern.find(source) ?: return ""
