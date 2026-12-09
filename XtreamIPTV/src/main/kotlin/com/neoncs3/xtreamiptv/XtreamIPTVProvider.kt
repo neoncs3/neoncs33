@@ -381,6 +381,11 @@ class XtreamIPTVProvider : MainAPI() {
                 lastError = IllegalStateException("Xtream API yanıtı 12 MB sınırını aşıyor; kategori bazlı listeleme denenecek.")
                 continue
             }
+            val apiMessage = XtreamApiCompat.apiError(body)
+            if (apiMessage.isNotBlank()) {
+                lastError = IllegalStateException(apiMessage)
+                continue
+            }
             if (!XtreamApiCompat.isApiPayload(body, action)) {
                 lastError = IllegalStateException("Sunucu API yerine HTML veya JSON olmayan bir yanıt döndürdü.")
                 continue
@@ -1025,9 +1030,9 @@ class XtreamIPTVProvider : MainAPI() {
         if (full != null && full.length() > 0) return full
 
         if (categories.isEmpty()) return full
-        val semaphore = Semaphore(4)
+        val semaphore = Semaphore(6)
         val results = coroutineScope {
-            categories.take(60).map { (categoryId, _) ->
+            categories.take(40).map { (categoryId, _) ->
                 async {
                     semaphore.withPermit {
                         runCatching {
@@ -1035,7 +1040,7 @@ class XtreamIPTVProvider : MainAPI() {
                                 profile,
                                 "get_live_streams",
                                 mapOf("category_id" to categoryId),
-                                timeoutSeconds = 10
+                                timeoutSeconds = 8
                             )
                         }.getOrNull()
                     }
