@@ -1027,12 +1027,31 @@ class XtreamIPTVProvider : MainAPI() {
         categories: List<Pair<String, String>>
     ): JSONArray? {
         val full = runCatching { apiArray(profile, "get_live_streams") }.getOrNull()
-        if (full != null && full.length() > 0) return full
-
         if (categories.isEmpty()) return full
+
+        // Some panels return a partial get_live_streams list instead of an error.
+        // Query categories missing from that response as well, otherwise valid
+        // groups silently disappear from both the home page and category settings.
+        val representedCategoryIds = HashSet<String>()
+        if (full != null) {
+            for (index in 0 until full.length()) {
+                val item = full.optJSONObject(index) ?: continue
+                jsonText(item, "category_id", "categoryId")
+                    .takeIf { it.isNotBlank() }
+                    ?.let(representedCategoryIds::add)
+            }
+        }
+        val categoriesToQuery = if (full == null || full.length() == 0) {
+            categories
+        } else {
+            categories.filterNot { it.first in representedCategoryIds }
+        }.take(40)
+
+        if (categoriesToQuery.isEmpty()) return full
+
         val semaphore = Semaphore(6)
         val results = coroutineScope {
-            categories.take(40).map { (categoryId, _) ->
+            categoriesToQuery.map { (categoryId, _) ->
                 async {
                     semaphore.withPermit {
                         runCatching {
@@ -1050,16 +1069,26 @@ class XtreamIPTVProvider : MainAPI() {
 
         val combined = JSONArray()
         val seen = HashSet<String>()
+        fun append(item: JSONObject, fallbackCategoryId: String? = null) {
+            val id = jsonText(item, "stream_id", "streamId", "id")
+            if (id.isBlank() || !seen.add(id)) return
+            val copy = runCatching { JSONObject(item.toString()) }.getOrNull() ?: return
+            if (jsonText(copy, "category_id", "categoryId").isBlank() &&
+                !fallbackCategoryId.isNullOrBlank()
+            ) {
+                copy.put("category_id", fallbackCategoryId)
+            }
+            combined.put(copy)
+        }
+
+        if (full != null) {
+            for (index in 0 until full.length()) {
+                full.optJSONObject(index)?.let(::append)
+            }
+        }
         results.filterNotNull().forEach { (categoryId, items) ->
             for (index in 0 until items.length()) {
-                val original = items.optJSONObject(index) ?: continue
-                val item = runCatching { JSONObject(original.toString()) }.getOrNull() ?: continue
-                val id = jsonText(item, "stream_id", "streamId", "id")
-                if (id.isBlank() || !seen.add(id)) continue
-                if (jsonText(item, "category_id", "categoryId").isBlank()) {
-                    item.put("category_id", categoryId)
-                }
-                combined.put(item)
+                items.optJSONObject(index)?.let { append(it, categoryId) }
             }
         }
         return combined.takeIf { it.length() > 0 } ?: full
