@@ -1910,6 +1910,8 @@ internal object XtreamProfileSettings {
 
                 val user = Uri.encode(profile.username)
                 val password = Uri.encode(profile.password)
+                val mediaBases = XtreamApiCompat.apiBaseCandidates(profile.server)
+                    .ifEmpty { listOf(profile.server.trimEnd('/')) }
                 val output = mutableListOf<String>()
                 var reachable = 0
                 channels.forEach { (id, title, directOrExtension) ->
@@ -1921,11 +1923,13 @@ internal object XtreamProfileSettings {
                         !it.startsWith("http://", true) && !it.startsWith("https://", true) &&
                             it.matches(Regex("[A-Za-z0-9]{1,8}"))
                     }
-                    (listOfNotNull(preferred) + formats).distinct().take(2).forEach { extension ->
-                        candidates.add(
-                            profile.server.trimEnd('/') + "/live/" + user + "/" +
-                                password + "/" + id + "." + extension
-                        )
+                    for (base in mediaBases) {
+                        (listOfNotNull(preferred) + formats).distinct().take(2).forEach { extension ->
+                            candidates.add(
+                                base.trimEnd('/') + "/live/" + user + "/" +
+                                    password + "/" + id + "." + extension
+                            )
+                        }
                     }
                     val result = candidates.asSequence().map { candidate ->
                         val referer = runCatching {
