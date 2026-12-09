@@ -997,29 +997,129 @@ class XtreamIPTVProvider : MainAPI() {
         )
     }
 
+    private fun categoryIdNames(categories: JSONArray): List<Pair<String, String>> {
+        val values = LinkedHashMap<String, String>()
+        for (index in 0 until categories.length()) {
+            val item = categories.optJSONObject(index) ?: continue
+            val id = jsonText(item, "category_id", "categoryId", "id")
+            val name = jsonText(item, "category_name", "categoryName", "name", "title")
+            if (id.isNotBlank() && name.isNotBlank()) values[id] = name
+        }
+        return values.entries.map { it.key to it.value }
+    }
+
+    /**
+     * First request the complete live list. If that endpoint is unsupported,
+     * empty or too large for a panel, fall back to category_id requests.
+     * Requests are bounded and limited to four concurrent calls.
+     */
+    private suspend fun liveStreamsWithCategoryFallback(
+        profile: XtreamProfile,
+        categories: List<Pair<String, String>>
+    ): JSONArray? {
+        val full = runCatching { apiArray(profile, "get_live_streams") }.getOrNull()
+        if (full != null && full.length() > 0) return full
+
+        if (categories.isEmpty()) return full
+        val semaphore = Semaphore(4)
+        val results = coroutineScope {
+            categories.take(60).map { (categoryId, _) ->
+                async {
+                    semaphore.withPermit {
+                        runCatching {
+                            categoryId to apiArray(
+                                profile,
+                                "get_live_streams",
+                                mapOf("category_id" to categoryId),
+                                timeoutSeconds = 10
+                            )
+                        }.getOrNull()
+                    }
+                }
+            }.awaitAll()
+        }
+
+        val combined = JSONArray()
+        val seen = HashSet<String>()
+        results.filterNotNull().forEach { (categoryId, items) ->
+            for (index in 0 until items.length()) {
+                val original = items.optJSONObject(index) ?: continue
+                val item = runCatching { JSONObject(original.toString()) }.getOrNull() ?: continue
+                val id = jsonText(item, "stream_id", "streamId", "id")
+                if (id.isBlank() || !seen.add(id)) continue
+                if (jsonText(item, "category_id", "categoryId").isBlank()) {
+                    item.put("category_id", categoryId)
+                }
+                combined.put(item)
+            }
+        }
+        return combined.takeIf { it.length() > 0 } ?: full
+    }
+
+    private fun m3uFallbackPage(
+        profile: XtreamProfile,
+        page: Int,
+        entries: List<XtreamM3uEntry>
+    ): HomePageResponse {
+        val grouped = entries.groupBy { it.group.ifBlank { "Canlı TV" } }
+        val categoryNames = grouped.keys
+        XtreamHomeCategoryStore.migrateLegacyXtream(appContext, profile.id, categoryNames)
+        XtreamHomeCategoryStore.rememberXtream(appContext, profile.id, categoryNames)
+
+        val offset = (page.coerceAtLeast(1) - 1) * pageSize
+        val rows = mutableListOf<HomePageList>()
+        var hasNext = false
+        grouped.forEach { (category, channels) ->
+            if (XtreamHomeCategoryStore.isVisible(
+                    appContext,
+                    XtreamHomeCategoryStore.xtreamKey(profile.id, category)
+                )
+            ) {
+                val pageEntries = channels.drop(offset).take(pageSize)
+                val responses = pageEntries.map { fallbackM3uResponse(profile, it) }
+                if (responses.isNotEmpty()) rows.add(HomePageList(category, responses, false))
+                if (channels.size > offset + pageSize) hasNext = true
+            }
+        }
+        if (rows.isEmpty() && page <= 1) {
+            throw ErrorLoadingException(
+                "Xtream API kanal listesi vermedi. get.php M3U yedek listesi alındı ancak " +
+                    "gösterilebilir kategori bulunamadı veya kategoriler gizli."
+            )
+        }
+        return newHomePageResponse(rows, hasNext)
+    }
+
     private suspend fun cataloguePage(
         profile: XtreamProfile,
         page: Int,
         sectionName: String
     ): HomePageResponse {
-        // Category names are useful but not mandatory: some panels expose only
-        // category_id on streams, while others include category_name inline.
-        val categoryNames = runCatching {
-            categoryNameMap(apiArray(profile, "get_live_categories"))
-        }.getOrDefault(emptyMap())
+        // Category endpoint may be absent on some panels; inline category names
+        // from the live stream objects remain a supported alternative.
+        val categoryArray = runCatching {
+            apiArray(profile, "get_live_categories")
+        }.getOrNull()
+        val categoryRows = categoryArray?.let(::categoryIdNames).orEmpty()
+        val categoryNames = categoryRows.toMap()
 
-        val streams = apiArray(profile, "get_live_streams")
-        if (streams.length() == 0) {
+        val streams = liveStreamsWithCategoryFallback(profile, categoryRows)
+        if (streams == null || streams.length() == 0) {
+            val m3uEntries = fetchM3uFallback(profile)
+            if (m3uEntries.isNotEmpty()) {
+                return m3uFallbackPage(profile, page, m3uEntries)
+            }
             throw ErrorLoadingException(
-                "Xtream girişi yanıt verdi ancak get_live_streams boş liste döndürdü. " +
-                    "Hesabın canlı TV yetkisini ve aktif aboneliğini kontrol et."
+                "Xtream API girişini kabul etti ancak canlı kanal listesi alınamadı. " +
+                    "get_live_streams, kategori bazlı istekler ve get.php M3U yedeği başarısız oldu. " +
+                    "Hesabın canlı TV yetkisini ve sağlayıcının API yolunu kontrol et."
             )
         }
 
         val grouped = LinkedHashMap<String, MutableList<JSONObject>>()
         val seenStreamIds = HashSet<String>()
-        for (i in 0 until streams.length()) {
-            val item = streams.optJSONObject(i) ?: continue
+        for (index in 0 until streams.length()) {
+            val item = streams.optJSONObject(index) ?: continue
             val streamId = jsonText(item, "stream_id", "streamId", "id")
             if (streamId.isBlank() || !streamId.matches(Regex("[A-Za-z0-9_-]+"))) continue
             if (!seenStreamIds.add(streamId)) continue
@@ -1041,13 +1141,16 @@ class XtreamIPTVProvider : MainAPI() {
         }
 
         if (grouped.isEmpty()) {
+            val m3uEntries = fetchM3uFallback(profile)
+            if (m3uEntries.isNotEmpty()) {
+                return m3uFallbackPage(profile, page, m3uEntries)
+            }
             throw ErrorLoadingException(
-                "Sunucu canlı kanal yanıtı gönderdi (" + streams.length() + " kayıt) ancak " +
-                    "kayıtlarda geçerli stream_id / id alanı bulunamadı."
+                "Xtream sunucusu " + streams.length() + " canlı kanal kaydı döndürdü ancak " +
+                    "hiçbir kayıtta geçerli stream_id veya id alanı bulunamadı."
             )
         }
 
-        // Keep visibility independent for each Xtream account profile.
         XtreamHomeCategoryStore.migrateLegacyXtream(appContext, profile.id, grouped.keys)
         XtreamHomeCategoryStore.rememberXtream(appContext, profile.id, grouped.keys)
 
