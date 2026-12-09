@@ -377,7 +377,7 @@ class XtreamIPTVProvider : MainAPI() {
                 lastError = IllegalStateException("Sunucu boş yanıt döndürdü.")
                 continue
             }
-            if (!XtreamApiCompat.isJsonPayload(body)) {
+            if (!XtreamApiCompat.isApiPayload(body, action)) {
                 lastError = IllegalStateException("Sunucu API yerine HTML veya JSON olmayan bir yanıt döndürdü.")
                 continue
             }
