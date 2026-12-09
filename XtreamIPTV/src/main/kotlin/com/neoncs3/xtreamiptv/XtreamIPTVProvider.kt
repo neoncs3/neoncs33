@@ -159,6 +159,39 @@ class XtreamIPTVProvider : MainAPI() {
         }.getOrNull()
     }
 
+    private fun parseLookupUrl(url: String): Route? {
+        return runCatching {
+            val uri = URI(url)
+            val internalHost = URI(mainUrl).host.orEmpty()
+            if (!uri.host.equals(internalHost, ignoreCase = true)) return null
+            val parts = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+            when {
+                parts.size >= 4 && parts[0] == "item" && parts[2] == "live" -> {
+                    val profileId = Uri.decode(parts[1])
+                    val media = parts[3]
+                    val id = media.substringBeforeLast('.', media)
+                    val extension = media.substringAfterLast('.', "ts").lowercase(Locale.ROOT)
+                    if (!profileId.matches(Regex("[A-Za-z0-9_-]{1,80}")) ||
+                        !id.matches(Regex("[A-Za-z0-9_-]+")) ||
+                        !extension.matches(Regex("[A-Za-z0-9]{1,8}"))
+                    ) return null
+                    val profile = XtreamProfileStore.byId(appContext, profileId) ?: return null
+                    Route(profile.id, "live", id, extension, "IPTV", "", "")
+                }
+                parts.size >= 2 && parts[0] == "m3u" -> {
+                    val id = Uri.decode(parts[1])
+                    val channel = XtreamM3uStore.all(appContext).firstOrNull { it.id == id } ?: return null
+                    val streamPath = runCatching { URI(channel.url).path.orEmpty() }.getOrDefault("")
+                    val extension = streamPath.substringAfterLast('.', "ts")
+                        .lowercase(Locale.ROOT)
+                        .takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) } ?: "ts"
+                    Route("", "m3u", id, extension, channel.name, channel.logo, channel.url)
+                }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     private fun apiBaseCacheKey(profile: XtreamProfile): String =
         profile.id + "|" + profile.server + "|" + profile.username
 
@@ -1185,10 +1218,11 @@ class XtreamIPTVProvider : MainAPI() {
         if (url.startsWith("xtream-error://")) {
             throw ErrorLoadingException(dec(url.substringAfter("xtream-error://")))
         }
-        val route = routeCache[url]
+        val route = routeCache[url] ?: parseLookupUrl(url)
             ?: throw ErrorLoadingException(
                 "Kanal bağlantısı bulunamadı. Canlı TV listesini yenileyip kanalı tekrar aç."
             )
+        routeCache[url] = route
         val programGuide = if (route.kind == "live") {
             val profile = XtreamProfileStore.byId(appContext, route.profileId)
                 ?: throw ErrorLoadingException("Bu kanalın bağlı olduğu IPTV profili silinmiş.")
