@@ -129,11 +129,15 @@ internal object XtreamProfileStore {
     )
 
     /**
-     * Path formats:
+     * Accepts Xtream base, playlist and media URL formats:
      *   https://host/user/password
-     *   https://host/user/password/streamId
+     *   https://host/iptv/user/password/
      *   https://host/live/user/password/streamId.ts
-     * The first two credential segments are used; trailing channel IDs are not passwords.
+     *   https://host/movie/user/password/streamId.mp4
+     *   https://host/player_api.php?username=...&password=...
+     *
+     * "iptv", "live", "movie", "series" and "timeshift" are route names,
+     * not part of the API base URL. Any path before the route is preserved.
      */
     fun parseConnectionUrl(raw: String): ParsedConnection? {
         return runCatching {
@@ -167,16 +171,9 @@ internal object XtreamProfileStore {
 
             val parts = uri.rawPath.orEmpty().split("/").filter { it.isNotBlank() }
             val routePrefixIndex = parts.indexOfFirst {
-                it.lowercase() in setOf("live", "movie", "series", "timeshift")
+                it.lowercase() in setOf("iptv", "live", "movie", "series", "timeshift")
             }
-            // Some Xtream providers publish credentials as /iptv/USER/PASS/.
-            // In that format "iptv" is the API base-path, not the username.
-            val iptvPrefixIndex = parts.indexOfFirst { it.equals("iptv", ignoreCase = true) }
-            val credentialStart = when {
-                routePrefixIndex >= 0 -> routePrefixIndex + 1
-                iptvPrefixIndex >= 0 -> iptvPrefixIndex + 1
-                else -> 0
-            }
+            val credentialStart = if (routePrefixIndex >= 0) routePrefixIndex + 1 else 0
             if (parts.size < credentialStart + 2) return null
 
             val username = URLDecoder.decode(parts[credentialStart], "UTF-8")
@@ -185,11 +182,7 @@ internal object XtreamProfileStore {
                 username.endsWith(".php", true) || password.endsWith(".php", true)
             ) return null
 
-            val prefix = when {
-                routePrefixIndex >= 0 -> parts.take(routePrefixIndex)
-                iptvPrefixIndex >= 0 -> parts.take(iptvPrefixIndex + 1)
-                else -> emptyList()
-            }
+            val prefix = if (routePrefixIndex >= 0) parts.take(routePrefixIndex) else emptyList()
             val basePath = if (prefix.isEmpty()) "" else "/" + prefix.joinToString("/")
             val server = URI(scheme, null, uri.host, uri.port, basePath, null, null)
                 .toASCIIString().trimEnd('/')
