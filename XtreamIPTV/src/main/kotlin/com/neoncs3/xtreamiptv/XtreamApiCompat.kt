@@ -150,9 +150,28 @@ internal object XtreamApiCompat {
     fun isApiPayload(raw: String, action: String?): Boolean {
         if (!isJsonPayload(raw)) return false
         if (apiError(raw).isNotBlank()) return false
-        // Login commonly returns user_info/server_info but compatible panels
-        // may expose a smaller JSON object. Action calls must contain a list.
-        return action.isNullOrBlank() || responseArray(raw, action) != null
+        if (!action.isNullOrBlank()) return responseArray(raw, action) != null
+
+        // A login response should identify the account or its server. This
+        // prevents an unrelated JSON portal response from being cached as API.
+        val root = runCatching { JSONObject(raw.removePrefix("\uFEFF").trim()) }.getOrNull()
+            ?: return false
+        val queue = java.util.ArrayDeque<Pair<JSONObject, Int>>()
+        queue.add(root to 0)
+        val identityKeys = setOf(
+            "user_info", "userInfo", "server_info", "serverInfo",
+            "auth", "username", "exp_date", "is_trial", "status"
+        )
+        while (queue.isNotEmpty()) {
+            val (item, depth) = queue.removeFirst()
+            if (identityKeys.any { item.has(it) }) return true
+            if (depth < 4) {
+                for (key in wrapperKeys) {
+                    item.optJSONObject(key)?.let { queue.add(it to depth + 1) }
+                }
+            }
+        }
+        return false
     }
 
     fun responseArray(raw: String, action: String): JSONArray? {
