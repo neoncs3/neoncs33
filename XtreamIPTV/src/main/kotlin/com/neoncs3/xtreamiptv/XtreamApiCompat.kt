@@ -118,7 +118,7 @@ internal object XtreamApiCompat {
                 if (body.length > 12 * 1024 * 1024) {
                     throw IllegalStateException("Xtream API yanıtı 12 MB sınırını aşıyor.")
                 }
-                if (!isJsonPayload(body)) {
+                if (!isApiPayload(body, action)) {
                     sawNonJson = true
                     continue
                 }
@@ -145,6 +145,14 @@ internal object XtreamApiCompat {
             '{' -> runCatching { JSONObject(value) }.isSuccess
             else -> false
         }
+    }
+
+    fun isApiPayload(raw: String, action: String?): Boolean {
+        if (!isJsonPayload(raw)) return false
+        if (apiError(raw).isNotBlank()) return false
+        // Login commonly returns user_info/server_info but compatible panels
+        // may expose a smaller JSON object. Action calls must contain a list.
+        return action.isNullOrBlank() || responseArray(raw, action) != null
     }
 
     fun responseArray(raw: String, action: String): JSONArray? {
@@ -182,12 +190,16 @@ internal object XtreamApiCompat {
         val userInfo = root.optJSONObject("user_info")
         val auth = userInfo?.opt("auth")?.toString()
         if (auth == "0" || auth.equals("false", true)) return "Kullanıcı adı veya şifre reddedildi."
-        return sequenceOf(
+        val message = sequenceOf(
             root.optString("message"),
             root.optString("error"),
-            root.optString("detail"),
-            root.optString("status")
+            root.optString("detail")
         ).firstOrNull { it.isNotBlank() && it != "null" }.orEmpty()
+        if (message.isNotBlank()) return message
+        val status = root.optString("status").lowercase(Locale.ROOT)
+        return status.takeIf {
+            it in setOf("error", "failed", "failure", "unauthorized", "forbidden", "invalid")
+        }.orEmpty()
     }
 
     fun parseM3u(raw: String, maxEntries: Int = 10000): List<XtreamM3uEntry> {
