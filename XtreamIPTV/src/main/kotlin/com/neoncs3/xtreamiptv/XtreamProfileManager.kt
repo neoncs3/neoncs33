@@ -1050,55 +1050,23 @@ internal object XtreamProfileSettings {
         Thread({
             var loadError: String? = null
             try {
-                val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
-                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
+                fun request(action: String): String =
+                    XtreamApiCompat.requestApiText(
+                        profile.server,
+                        profile.username,
+                        profile.password,
+                        action,
+                        connectTimeoutMs = 10000,
+                        readTimeoutMs = 15000
+                    )
 
-                fun request(action: String): String {
-                    val endpoint = profile.server.trimEnd('/') +
-                        "/player_api.php?$credentials&action=${URLEncoder.encode(action, "UTF-8")}"
-                    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 10000
-                        readTimeout = 15000
-                        instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-                        setRequestProperty("Accept", "application/json, text/plain, */*")
-                    }
-                    return try {
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                        if (code !in 200..299) {
-                            throw IllegalStateException("$action HTTP $code yanıtı verdi.")
-                        }
-                        body.removePrefix("\uFEFF")
-                    } finally {
-                        connection.disconnect()
-                    }
-                }
-
-                fun responseArray(raw: String, keys: List<String>): JSONArray? {
-                    runCatching { JSONArray(raw) }.getOrNull()?.let { return it }
-                    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-                    val containers = mutableListOf<JSONObject>()
-                    containers.add(root)
-                    root.optJSONObject("data")?.let(containers::add)
-                    root.optJSONObject("result")?.let(containers::add)
-                    root.optJSONObject("response")?.let(containers::add)
-                    for (container in containers) {
-                        for (key in keys) {
-                            container.optJSONArray(key)?.let { return it }
-                        }
-                    }
-                    root.optJSONArray("data")?.let { return it }
-                    root.optJSONArray("result")?.let { return it }
-                    return null
-                }
+                fun responseArray(raw: String, action: String): JSONArray? =
+                    XtreamApiCompat.responseArray(raw, action)
 
                 val categoryNamesById = LinkedHashMap<String, String>()
                 val categoryRaw = runCatching { request("get_live_categories") }.getOrNull()
                 val categoryArray = categoryRaw?.let {
-                    responseArray(it, listOf("categories", "data", "results", "result", "items"))
+                    responseArray(it, "get_live_categories")
                 }
                 if (categoryArray != null) {
                     for (index in 0 until categoryArray.length()) {
@@ -1130,10 +1098,7 @@ internal object XtreamProfileSettings {
                     XtreamHomeCategoryStore.rememberXtream(context, profile.id, categoryNamesById.values)
                 }
 
-                val streams = responseArray(
-                    request("get_live_streams"),
-                    listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
-                ) ?: throw IllegalStateException("Sunucu canlı kanal listesi döndürmedi.")
+                val streams = responseArray(request("get_live_streams"), "get_live_streams") ?: throw IllegalStateException("Sunucu canlı kanal listesi döndürmedi.")
 
                 val displayedCategories = LinkedHashSet<String>()
                 for (index in 0 until streams.length()) {
