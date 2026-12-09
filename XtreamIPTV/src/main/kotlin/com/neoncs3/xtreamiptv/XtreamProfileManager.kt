@@ -1214,6 +1214,66 @@ internal object XtreamProfileSettings {
                 )
             )
 
+            // Bulk visibility controls stay inside the content so the dialog can
+            // retain its explicit Save and Cancel actions.
+            val bulkActions = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            val showAllButton = android.widget.Button(context).apply {
+                text = "Tümünü Göster"
+                isAllCaps = false
+                isFocusable = true
+                minHeight = px(48)
+                setTextColor(Color.parseColor("#10231F"))
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#55D6BE"))
+                setOnClickListener {
+                    checkboxes.forEach { it.isChecked = true }
+                    Toast.makeText(
+                        context,
+                        "Tüm kategoriler seçildi. Uygulamak için Kaydet'e bas.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            val hideAllButton = android.widget.Button(context).apply {
+                text = "Tümünü Gizle"
+                isAllCaps = false
+                isFocusable = true
+                minHeight = px(48)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#A94442"))
+                setOnClickListener {
+                    checkboxes.forEach { it.isChecked = false }
+                    Toast.makeText(
+                        context,
+                        "Tüm kategoriler gizlenmek üzere seçildi. Uygulamak için Kaydet'e bas.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            bulkActions.addView(
+                showAllButton,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = px(6)
+                }
+            )
+            bulkActions.addView(
+                hideAllButton,
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = px(6)
+                }
+            )
+            content.addView(
+                bulkActions,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = px(12)
+                }
+            )
+
             entries.forEachIndexed { index, entry ->
                 val checkbox = CheckBox(context).apply {
                     text = ""
