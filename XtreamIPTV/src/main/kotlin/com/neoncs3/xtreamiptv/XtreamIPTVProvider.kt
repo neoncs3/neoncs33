@@ -377,6 +377,10 @@ class XtreamIPTVProvider : MainAPI() {
                 lastError = IllegalStateException("Sunucu boş yanıt döndürdü.")
                 continue
             }
+            if (body.length > 12 * 1024 * 1024) {
+                lastError = IllegalStateException("Xtream API yanıtı 12 MB sınırını aşıyor; kategori bazlı listeleme denenecek.")
+                continue
+            }
             if (!XtreamApiCompat.isApiPayload(body, action)) {
                 lastError = IllegalStateException("Sunucu API yerine HTML veya JSON olmayan bir yanıt döndürdü.")
                 continue
