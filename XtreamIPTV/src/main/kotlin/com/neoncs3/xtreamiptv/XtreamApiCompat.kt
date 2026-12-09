@@ -186,11 +186,27 @@ internal object XtreamApiCompat {
             val (container, depth) = queue.removeFirst()
             for (key in keys) {
                 container.optJSONArray(key)?.let { return it }
+                container.optJSONObject(key)?.let { objectList ->
+                    val values = JSONArray()
+                    val names = objectList.keys()
+                    while (names.hasNext()) {
+                        values.put(objectList.opt(names.next()))
+                    }
+                    if (values.length() > 0) return values
+                }
                 val nestedText = container.opt(key) as? String
                 if (nestedText != null) {
                     val trimmed = nestedText.trimStart()
                     if (trimmed.startsWith("[")) {
                         runCatching { JSONArray(trimmed) }.getOrNull()?.let { return it }
+                    } else if (trimmed.startsWith("{")) {
+                        val nestedObject = runCatching { JSONObject(trimmed) }.getOrNull()
+                        if (nestedObject != null) {
+                            val values = JSONArray()
+                            val names = nestedObject.keys()
+                            while (names.hasNext()) values.put(nestedObject.opt(names.next()))
+                            if (values.length() > 0) return values
+                        }
                     }
                 }
             }
@@ -228,8 +244,9 @@ internal object XtreamApiCompat {
         }
 
         fun attribute(source: String, name: String): String {
+            val key = Regex.escape(name)
             val pattern = Regex(
-                """(?:^|\s)$name\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\s]*))""",
+                """(?:^|\s)$key\s*=\s*(?:"([^"]*)"|'([^']*)'|([^,\s]*))""",
                 RegexOption.IGNORE_CASE
             )
             val match = pattern.find(source) ?: return ""
