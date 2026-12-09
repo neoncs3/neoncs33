@@ -1663,40 +1663,6 @@ internal object XtreamProfileSettings {
         }
     }
 
-    private fun showProfileActions(context: Context, profile: XtreamProfile) {
-        val options = arrayOf(
-            if (XtreamProfileStore.activeId(context) == profile.id) "Aktif profil (seçili)" else "Bu profili aktif et",
-            "Profili düzenle",
-            "Profili sil",
-            "Abonelik bilgileri",
-            "Bağlantıyı test et",
-            "İlk 5 kanalın yayın adresini kontrol et",
-            "Alan adı değişikliğini ara"
-        )
-
-        AlertDialog.Builder(context)
-            .setTitle(profile.name)
-            .setItems(options) { _, index ->
-                when (index) {
-                    0 -> {
-                        XtreamProfileStore.setActive(context, profile.id)
-                        Toast.makeText(context, "Aktif profil: ${profile.name}", Toast.LENGTH_SHORT).show()
-                        show(context)
-                    }
-                    1 -> showEditor(context, profile)
-                    2 -> confirmDelete(context, profile)
-                    3 -> showAccountInfo(context, profile)
-                    4 -> testConnection(context, profile)
-                    5 -> testFirstChannels(context, profile)
-                    6 -> detectDomainChange(context, profile)
-                }
-            }
-            .setNegativeButton("Geri") { _, _ -> show(context) }
-            .show()
-    }
-
-
-
     private fun showAccountInfo(context: Context, profile: XtreamProfile) {
         Toast.makeText(context, "Abonelik ve içerik istatistikleri alınıyor...", Toast.LENGTH_SHORT).show()
         Thread({
