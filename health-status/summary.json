@@ -66,7 +66,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://dizimag.best",
-        "bytes": 5418,
+        "bytes": 5463,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -98,7 +98,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://www.hdfilmdiziizle.com",
-        "bytes": 5388,
+        "bytes": 5436,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -321,7 +321,7 @@
         "anti_bot_blocked": false,
         "status_code": 200,
         "final_url": "https://dramadizilerim1.com",
-        "bytes": 198009,
+        "bytes": 198041,
         "title": "Drama İzle – Türkçe Dublaj &amp; Altyazılı Kısa Dizi | Drama Dizilerim",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -383,17 +383,17 @@
     },
     {
       "provider": "JetFilmizle",
-      "status": "green",
+      "status": "red",
       "domain": "https://jetfilmizle.app",
       "configured_domain": "https://jetfilmizle.app",
       "live_domain": "https://jetfilmizle.eu",
       "live": {
-        "ok": true,
+        "ok": false,
         "anti_bot_blocked": false,
-        "status_code": 200,
+        "status_code": 404,
         "final_url": "https://jetfilmizle.eu",
-        "bytes": 199024,
-        "title": "JetFilmizle - Film İzle, Türkçe Dublaj, Altyazılı ve Yerli Filmler",
+        "bytes": 146,
+        "title": "404 Not Found",
         "media_hints": 0,
         "iframe_hints": 0,
         "error": null
@@ -531,7 +531,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://webdramaturkey2.com",
-        "bytes": 5426,
+        "bytes": 5478,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -563,7 +563,7 @@
       "pipelines": {}
     }
   ],
-  "green": 7,
+  "green": 6,
   "yellow": 20,
-  "red": 0
+  "red": 1
 }
