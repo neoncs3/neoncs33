@@ -1019,8 +1019,8 @@ class XtreamIPTVProvider : MainAPI() {
 
     /**
      * First request the complete live list. If that endpoint is unsupported,
-     * empty or too large for a panel, fall back to category_id requests.
-     * Requests are bounded and limited to four concurrent calls.
+     * empty or partial, query every missing category the user has left visible.
+     * Requests are bounded by per-call timeouts and a concurrency semaphore.
      */
     private suspend fun liveStreamsWithCategoryFallback(
         profile: XtreamProfile,
@@ -1041,11 +1041,14 @@ class XtreamIPTVProvider : MainAPI() {
                     ?.let(representedCategoryIds::add)
             }
         }
-        val categoriesToQuery = if (full == null || full.length() == 0) {
+        val hiddenCategoryKeys = XtreamHomeCategoryStore.hidden(appContext)
+        val categoriesToQuery = (if (full == null || full.length() == 0) {
             categories
         } else {
             categories.filterNot { it.first in representedCategoryIds }
-        }.take(40)
+        }).filter { (_, categoryName) ->
+            XtreamHomeCategoryStore.xtreamKey(profile.id, categoryName) !in hiddenCategoryKeys
+        }
 
         if (categoriesToQuery.isEmpty()) return full
 

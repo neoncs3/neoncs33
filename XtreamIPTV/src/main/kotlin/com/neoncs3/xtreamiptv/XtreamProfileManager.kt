@@ -686,7 +686,17 @@ internal object XtreamHomeCategoryStore {
         val root = runCatching {
             JSONObject(preferences.getString(CACHE_KEY, "{}") ?: "{}")
         }.getOrDefault(JSONObject())
-        root.put(profileId, JSONArray(cleanNames))
+        val mergedNames = LinkedHashSet<String>()
+        val previous = root.optJSONArray(profileId)
+        if (previous != null) {
+            for (index in 0 until previous.length()) {
+                previous.optString(index).trim()
+                    .takeIf { it.isNotBlank() }
+                    ?.let(mergedNames::add)
+            }
+        }
+        mergedNames.addAll(cleanNames)
+        root.put(profileId, JSONArray(mergedNames.toList()))
         preferences.edit().putString(CACHE_KEY, root.toString()).apply()
     }
 }
@@ -1052,8 +1062,8 @@ internal object XtreamProfileSettings {
         }
         addM3uCategories(context, categories)
 
-        if (cachedXtream.isNotEmpty() || profile == null) {
-            showHomeCategoryDialog(context, categories, null, profile?.name)
+        if (profile == null) {
+            showHomeCategoryDialog(context, categories, null, null)
             return
         }
 
@@ -1131,8 +1141,11 @@ internal object XtreamProfileSettings {
                             ?: "Canlı TV"
                     )
                 }
-                val effectiveNames = displayedCategories.ifEmpty {
-                    LinkedHashSet(categoryNamesById.values)
+                val effectiveNames = LinkedHashSet<String>().apply {
+                    // Keep category-only entries from get_live_categories even when
+                    // get_live_streams returns only a partial channel catalogue.
+                    addAll(categoryNamesById.values)
+                    addAll(displayedCategories)
                 }
                 XtreamHomeCategoryStore.migrateLegacyXtream(
                     context, profile.id, effectiveNames
@@ -1343,7 +1356,6 @@ internal object XtreamProfileSettings {
                 .setTitle("Ana Sayfa Kategorileri • ${profileName ?: "M3U"} • ${keys.size}")
                 .setView(scroll)
                 .setPositiveButton("Kaydet", null)
-                .setNeutralButton("Tümünü Göster", null)
                 .setNegativeButton("İptal", null)
                 .create()
 
@@ -1363,19 +1375,6 @@ internal object XtreamProfileSettings {
                             Toast.LENGTH_SHORT
                         ).show()
                         dialog.dismiss()
-                    }
-                }
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).apply {
-                    setTextColor(Color.parseColor("#55D6BE"))
-                    setOnClickListener {
-                        val hidden = hiddenBefore.filterNot { it in keys.toSet() }.toSet()
-                        XtreamHomeCategoryStore.saveHidden(context, hidden)
-                        checkboxes.forEach { it.isChecked = true }
-                        Toast.makeText(
-                            context,
-                            "Bu listedeki tüm kategoriler gösterilecek.",
-                            Toast.LENGTH_SHORT
-                        ).show()
                     }
                 }
                 dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
