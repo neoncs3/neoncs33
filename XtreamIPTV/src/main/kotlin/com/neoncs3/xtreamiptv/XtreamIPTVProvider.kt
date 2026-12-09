@@ -284,10 +284,10 @@ class XtreamIPTVProvider : MainAPI() {
         }
 
         val keys = when (action) {
-            "get_live_categories" -> listOf("categories", "category", "data", "results", "result", "items")
-            "get_live_streams" -> listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
-            "get_short_epg" -> listOf("epg_listings", "epg", "listings", "programmes", "programs", "data", "results", "result", "items")
-            else -> listOf("data", "results", "result", "items")
+            "get_live_categories" -> listOf("categories", "category", "data", "results", "result", "items", "response", "payload", "content")
+            "get_live_streams" -> listOf("streams", "live_streams", "channels", "data", "results", "result", "items", "response", "payload", "content")
+            "get_short_epg" -> listOf("epg_listings", "epg", "listings", "programmes", "programs", "data", "results", "result", "items", "response", "payload", "content")
+            else -> listOf("data", "results", "result", "items", "response", "payload", "content")
         }
 
         // Xtream panels use different JSON envelopes. Search common wrappers
