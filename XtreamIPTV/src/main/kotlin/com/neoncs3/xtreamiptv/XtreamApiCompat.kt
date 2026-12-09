@@ -1,0 +1,195 @@
+package com.neoncs3.xtreamiptv
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URI
+import java.net.URLEncoder
+import java.util.Locale
+
+internal data class XtreamM3uEntry(
+    val name: String,
+    val url: String,
+    val logo: String,
+    val group: String
+)
+
+/**
+ * Shared Xtream compatibility helpers.
+ *
+ * These helpers deliberately handle URL and payload variations in one place so
+ * the provider and profile tools do not each implement slightly different rules.
+ */
+internal object XtreamApiCompat {
+    private val arrayKeys = mapOf(
+        "get_live_categories" to listOf("categories", "category", "data", "results", "result", "items"),
+        "get_live_streams" to listOf("streams", "live_streams", "channels", "data", "results", "result", "items"),
+        "get_short_epg" to listOf("epg_listings", "epg", "listings", "programmes", "programs", "data", "results", "result", "items")
+    )
+    private val wrapperKeys = listOf("data", "result", "response", "payload", "content")
+
+    fun apiBaseCandidates(server: String): List<String> {
+        val uri = runCatching { URI(server.trim().trimEnd('/')) }.getOrNull() ?: return emptyList()
+        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return emptyList()
+        val host = uri.host ?: return emptyList()
+        if (scheme !in setOf("http", "https")) return emptyList()
+
+        val origin = runCatching {
+            URI(scheme, null, host, uri.port, null, null, null).toASCIIString().trimEnd('/')
+        }.getOrNull() ?: return emptyList()
+        val path = uri.path.orEmpty().trimEnd('/')
+        val candidates = linkedSetOf<String>()
+
+        // Prefer the exact path supplied by the provider. Reverse proxies often
+        // expose Xtream below a custom base path such as /iptv or /panel.
+        candidates.add(origin + path)
+        if (path.isNotBlank()) {
+            candidates.add(origin)
+            if (path.endsWith("/iptv", ignoreCase = true)) {
+                candidates.add(origin + path.dropLast("/iptv".length))
+            }
+        } else {
+            // A few installations expose their API below /iptv while media
+            // links remain at the server root. Try this only after the root.
+            candidates.add(origin + "/iptv")
+        }
+        return candidates.filter { it.isNotBlank() }
+    }
+
+    fun apiUrl(
+        base: String,
+        username: String,
+        password: String,
+        action: String?,
+        extra: Map<String, String> = emptyMap()
+    ): String {
+        val params = linkedMapOf(
+            "username" to username,
+            "password" to password
+        )
+        if (!action.isNullOrBlank()) params["action"] = action
+        params.putAll(extra)
+        val query = params.entries.joinToString("&") { (key, value) ->
+            URLEncoder.encode(key, "UTF-8") + "=" + URLEncoder.encode(value, "UTF-8")
+        }
+        return base.trimEnd('/') + "/player_api.php?" + query
+    }
+
+    fun isJsonPayload(raw: String): Boolean {
+        val value = raw.removePrefix("\uFEFF").trim()
+        if (value.isBlank()) return false
+        return when (value.first()) {
+            '[' -> runCatching { JSONArray(value) }.isSuccess
+            '{' -> runCatching { JSONObject(value) }.isSuccess
+            else -> false
+        }
+    }
+
+    fun responseArray(raw: String, action: String): JSONArray? {
+        val value = raw.removePrefix("\uFEFF").trim()
+        runCatching { JSONArray(value) }.getOrNull()?.let { return it }
+        val root = runCatching { JSONObject(value) }.getOrNull() ?: return null
+        val keys = arrayKeys[action].orEmpty() + wrapperKeys
+
+        val queue = java.util.ArrayDeque<Pair<JSONObject, Int>>()
+        queue.add(root to 0)
+        while (queue.isNotEmpty()) {
+            val (container, depth) = queue.removeFirst()
+            for (key in keys) {
+                container.optJSONArray(key)?.let { return it }
+                val nestedText = container.opt(key) as? String
+                if (nestedText != null) {
+                    val trimmed = nestedText.trimStart()
+                    if (trimmed.startsWith("[")) {
+                        runCatching { JSONArray(trimmed) }.getOrNull()?.let { return it }
+                    }
+                }
+            }
+            if (depth < 5) {
+                for (key in wrapperKeys) {
+                    container.optJSONObject(key)?.let { queue.add(it to depth + 1) }
+                }
+            }
+        }
+        return null
+    }
+
+    fun apiError(raw: String): String {
+        val root = runCatching { JSONObject(raw.removePrefix("\uFEFF").trim()) }.getOrNull()
+            ?: return ""
+        val userInfo = root.optJSONObject("user_info")
+        val auth = userInfo?.opt("auth")?.toString()
+        if (auth == "0" || auth.equals("false", true)) return "Kullanıcı adı veya şifre reddedildi."
+        return sequenceOf(
+            root.optString("message"),
+            root.optString("error"),
+            root.optString("detail"),
+            root.optString("status")
+        ).firstOrNull { it.isNotBlank() && it != "null" }.orEmpty()
+    }
+
+    fun parseM3u(raw: String, maxEntries: Int = 10000): List<XtreamM3uEntry> {
+        val text = raw.removePrefix("\uFEFF")
+        if (text.isBlank() || text.length > 12_000_000 || !text.contains("#EXTM3U", true)) {
+            return emptyList()
+        }
+
+        fun attribute(source: String, name: String): String {
+            val pattern = Regex(
+                """(?:^|\\s)$name\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^,\\s]*))""",
+                RegexOption.IGNORE_CASE
+            )
+            val match = pattern.find(source) ?: return ""
+            return (match.groups[1]?.value ?: match.groups[2]?.value ?: match.groups[3]?.value)
+                .orEmpty().trim()
+        }
+
+        val output = ArrayList<XtreamM3uEntry>()
+        val seen = HashSet<String>()
+        var name = ""
+        var logo = ""
+        var group = "Canlı TV"
+        var index = 0
+        for (lineRaw in text.lineSequence()) {
+            val line = lineRaw.trim()
+            if (line.isBlank()) continue
+            when {
+                line.startsWith("#EXTINF:", true) -> {
+                    val info = line.substringAfter(':')
+                    val comma = info.indexOf(',')
+                    val attrs = if (comma >= 0) info.substring(0, comma) else info
+                    val listedName = if (comma >= 0) info.substring(comma + 1).trim() else ""
+                    name = attribute(attrs, "tvg-name").ifBlank { listedName }
+                    logo = attribute(attrs, "tvg-logo")
+                    group = attribute(attrs, "group-title").ifBlank { "Canlı TV" }
+                }
+                line.startsWith("#EXTGRP:", true) -> {
+                    group = line.substringAfter(':').trim().ifBlank { group }
+                }
+                line.startsWith("#") -> Unit
+                else -> {
+                    val uri = runCatching { URI(line) }.getOrNull()
+                    if (uri != null && uri.scheme?.lowercase(Locale.ROOT) in setOf("http", "https") &&
+                        !uri.host.isNullOrBlank() && seen.add(line)
+                    ) {
+                        index++
+                        val fallback = uri.path.orEmpty().substringAfterLast('/')
+                            .substringBeforeLast('.').replace('_', ' ').ifBlank { "Kanal $index" }
+                        output.add(
+                            XtreamM3uEntry(
+                                name = name.ifBlank { fallback }.take(180),
+                                url = line,
+                                logo = logo.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }.orEmpty(),
+                                group = group.ifBlank { "Canlı TV" }.take(100)
+                            )
+                        )
+                        if (output.size >= maxEntries) break
+                    }
+                    name = ""
+                    logo = ""
+                    group = "Canlı TV"
+                }
+            }
+        }
+        return output
+    }
+}
