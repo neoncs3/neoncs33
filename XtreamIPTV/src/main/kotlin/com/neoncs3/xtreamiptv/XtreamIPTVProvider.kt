@@ -21,6 +21,11 @@ import java.net.UnknownHostException
 import java.net.SocketTimeoutException
 import java.io.IOException
 import javax.net.ssl.SSLException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 private const val NEON_AUTO_LIVE_FALLBACK_PREFIX = "NEONLIVEAUTO1:"
 
@@ -58,6 +63,7 @@ class XtreamIPTVProvider : MainAPI() {
 
     private data class CacheItem(val savedAt: Long, val body: String)
     private val apiCache = ConcurrentHashMap<String, CacheItem>()
+    private val apiBaseCache = ConcurrentHashMap<String, String>()
     private val routeCache = ConcurrentHashMap<String, Route>()
     private val cacheTtlMs = 60_000L
     private val pageSize = 60
@@ -113,19 +119,47 @@ class XtreamIPTVProvider : MainAPI() {
                 dec(part.substringBefore("=")) to dec(part.substringAfter("=", ""))
             }
 
-    // CloudStream-facing URL follows KayraLive's proven pattern: a normal
-    // HTTP stream-shaped URL. The private route payload is carried separately
-    // as Base64 in LoadResponse.data, not in a custom URI scheme.
+    // Keep credentials out of CloudStream's visible/search URL. The route
+    // contains only a profile ID and stream ID; credentials stay in profile storage.
     private fun routeLookupUrl(
         profile: XtreamProfile,
         id: String,
         extension: String
     ): String {
-        val user = Uri.encode(profile.username)
-        val password = Uri.encode(profile.password)
-        return profile.server.trimEnd('/') + "/live/" + user + "/" +
-            password + "/" + id + "." + extension
+        return mainUrl.trimEnd('/') + "/item/" + Uri.encode(profile.id) +
+            "/live/" + id + "." + extension
     }
+
+    private fun parseLookupUrl(url: String): Route? {
+        return runCatching {
+            val uri = URI(url)
+            val internalHost = URI(mainUrl).host.orEmpty()
+            if (!uri.host.equals(internalHost, ignoreCase = true)) return null
+            val parts = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+            if (parts.size < 4 || parts[0] != "item" || parts[2] != "live") return null
+            val profileId = Uri.decode(parts[1])
+            val media = parts[3]
+            val id = media.substringBeforeLast('.', media)
+            val extension = media.substringAfterLast('.', "ts").lowercase(Locale.ROOT)
+            if (!profileId.matches(Regex("[A-Za-z0-9_-]{1,80}")) ||
+                !id.matches(Regex("[A-Za-z0-9_-]+")) ||
+                !extension.matches(Regex("[A-Za-z0-9]{1,8}"))
+            ) return null
+            val profile = XtreamProfileStore.byId(appContext, profileId) ?: return null
+            Route(
+                profileId = profile.id,
+                kind = "live",
+                id = id,
+                extension = extension,
+                title = "IPTV",
+                poster = "",
+                directSource = ""
+            )
+        }.getOrNull()
+    }
+
+    private fun apiBaseCacheKey(profile: XtreamProfile): String =
+        profile.id + "|" + profile.server + "|" + profile.username
 
     private fun encodeRoute(route: Route): String {
         val payload = JSONObject()
@@ -212,122 +246,127 @@ class XtreamIPTVProvider : MainAPI() {
             )
     }
 
-    private fun apiUrl(profile: XtreamProfile, action: String?, extra: Map<String, String> = emptyMap()): String {
-        val params = linkedMapOf(
-            "username" to profile.username,
-            "password" to profile.password
-        )
-        if (!action.isNullOrBlank()) params["action"] = action
-        params.putAll(extra)
-        val query = params.entries.joinToString("&") { (key, value) ->
-            "${enc(key)}=${enc(value)}"
-        }
-        return "${profile.server}/player_api.php?$query"
-    }
+    private fun apiUrl(
+        profile: XtreamProfile,
+        action: String?,
+        extra: Map<String, String> = emptyMap(),
+        base: String = profile.server
+    ): String = XtreamApiCompat.apiUrl(
+        base,
+        profile.username,
+        profile.password,
+        action,
+        extra
+    )
 
+    /**
+     * Discover the working API base once per profile. Reverse-proxy paths can
+     * differ from media paths, so we try the supplied path and the host root.
+     * HTML/portal pages with HTTP 200 are not accepted as API responses.
+     */
     private suspend fun apiText(
         profile: XtreamProfile,
         action: String?,
-        extra: Map<String, String> = emptyMap()
+        extra: Map<String, String> = emptyMap(),
+        timeoutSeconds: Int = 25
     ): String {
-        val cacheKey = profile.id + "|" + profile.server + "|" + profile.username + "|" + profile.password.hashCode() + "|" + action.orEmpty() + "|" +
+        val cacheKey = profile.id + "|" + profile.server + "|" + profile.username + "|" +
+            profile.password.hashCode() + "|" + action.orEmpty() + "|" +
             extra.toSortedMap().entries.joinToString("&") { "${it.key}=${it.value}" }
         val now = System.currentTimeMillis()
         apiCache[cacheKey]?.takeIf { now - it.savedAt < cacheTtlMs }?.let { return it.body }
 
-        val response = try {
-            app.get(
-                apiUrl(profile, action, extra),
-                headers = mapOf(
-                    "User-Agent" to userAgent,
-                    "Accept" to "application/json, text/plain, */*",
-                    "Referer" to profile.server.trimEnd('/') + "/"
-                ),
-                timeout = 25
-            )
-        } catch (error: Exception) {
-            val causes = generateSequence(error as Throwable?) { it.cause }.take(8).toList()
-            val message = when {
-                causes.any { it is UnknownHostException } ->
-                    "IPTV sunucusunun adresi bulunamadı. URL ve DNS ayarını kontrol et."
-                causes.any { it is SocketTimeoutException } ->
-                    "IPTV sunucusu zamanında yanıt vermedi. Sunucu yoğun veya erişim engelli olabilir."
-                causes.any { it is SSLException } ->
-                    "IPTV sunucusunun HTTPS sertifikasıyla bağlantı kurulamadı. Sağlayıcının verdiği http/https adresini kontrol et."
-                causes.any { it is IOException } ->
-                    "IPTV sunucusuna ağ bağlantısı kurulamadı. Sunucu adresini ve internet bağlantısını kontrol et."
-                else ->
-                    "IPTV isteği başarısız oldu (${error.javaClass.simpleName}). Sunucu adresini kontrol et."
+        val profileKey = apiBaseCacheKey(profile)
+        val candidates = linkedSetOf<String>()
+        apiBaseCache[profileKey]?.let(candidates::add)
+        candidates.addAll(XtreamApiCompat.apiBaseCandidates(profile.server))
+        if (candidates.isEmpty()) {
+            throw ErrorLoadingException("Xtream sunucu adresi geçerli bir HTTP/HTTPS adresi değil.")
+        }
+
+        var lastHttpCode = 0
+        var lastError: Throwable? = null
+        for (base in candidates) {
+            val response = try {
+                app.get(
+                    apiUrl(profile, action, extra, base),
+                    headers = mapOf(
+                        "User-Agent" to userAgent,
+                        "Accept" to "application/json, text/plain, */*",
+                        "Referer" to base.trimEnd('/') + "/"
+                    ),
+                    timeout = timeoutSeconds
+                )
+            } catch (error: Exception) {
+                lastError = error
+                continue
+            }
+
+            if (response.code !in 200..299) {
+                lastHttpCode = response.code
+                continue
+            }
+
+            val body = response.text.removePrefix("\uFEFF").trim()
+            if (body.isBlank()) {
+                lastError = IllegalStateException("Sunucu boş yanıt döndürdü.")
+                continue
+            }
+            if (!XtreamApiCompat.isJsonPayload(body)) {
+                lastError = IllegalStateException("Sunucu API yerine HTML veya JSON olmayan bir yanıt döndürdü.")
+                continue
+            }
+
+            apiBaseCache[profileKey] = base
+            apiCache[cacheKey] = CacheItem(now, body)
+            return body
+        }
+
+        if (lastHttpCode != 0) {
+            val message = when (lastHttpCode) {
+                401, 403 -> "Xtream sunucusu erişimi reddetti (HTTP $lastHttpCode). Hesap, IP izni veya abonelik durumunu kontrol et."
+                404 -> "player_api.php olası API adreslerinde bulunamadı (HTTP 404). Sunucu kök yolu veya özel panel yolu farklı olabilir."
+                else -> "Xtream API HTTP $lastHttpCode yanıtı verdi."
             }
             throw ErrorLoadingException(message)
         }
 
-        if (response.code !in 200..299) {
-            val message = when (response.code) {
-                401, 403 -> "IPTV sunucusu erişimi reddetti (HTTP ${response.code}). Hesap, IP izni veya abonelik durumunu kontrol et."
-                404 -> "player_api.php bulunamadı (HTTP 404). Sunucu alanına yalnızca sağlayıcının ana Xtream adresini yaz."
-                else -> "IPTV sunucusu HTTP ${response.code} yanıtı verdi."
-            }
-            throw ErrorLoadingException(message)
+        val causes = generateSequence(lastError) { it.cause }.take(8).toList()
+        val message = when {
+            causes.any { it is UnknownHostException } ->
+                "IPTV sunucusunun adresi bulunamadı. Sunucu ve DNS ayarını kontrol et."
+            causes.any { it is SocketTimeoutException } ->
+                "Xtream sunucusu zamanında yanıt vermedi. Sunucu yoğun veya erişim engelli olabilir."
+            causes.any { it is SSLException } ->
+                "Xtream HTTPS sertifikasıyla bağlantı kurulamadı. Sağlayıcının verdiği http/https adresini kontrol et."
+            causes.any { it is IOException } ->
+                "Xtream sunucusuna ağ bağlantısı kurulamadı."
+            lastError != null ->
+                lastError.message ?: "Xtream sunucusu geçerli API yanıtı döndürmedi."
+            else ->
+                "Xtream API adresi bulunamadı. Sunucu adresini ve özel panel yolunu kontrol et."
         }
-
-        val body = response.text.removePrefix("\uFEFF").trim()
-        if (body.isBlank()) throw ErrorLoadingException("IPTV sunucusu boş yanıt döndürdü.")
-        apiCache[cacheKey] = CacheItem(now, body)
-        return body
+        throw ErrorLoadingException(message)
     }
 
     private fun parseApiArray(raw: String, action: String): JSONArray {
-        runCatching { return JSONArray(raw) }
-        val root = runCatching { JSONObject(raw) }.getOrElse {
-            throw ErrorLoadingException("IPTV sunucusu $action için JSON olmayan bir yanıt döndürdü.")
-        }
-
-        val keys = when (action) {
-            "get_live_categories" -> listOf("categories", "category", "data", "results", "result", "items", "response", "payload", "content")
-            "get_live_streams" -> listOf("streams", "live_streams", "channels", "data", "results", "result", "items", "response", "payload", "content")
-            "get_short_epg" -> listOf("epg_listings", "epg", "listings", "programmes", "programs", "data", "results", "result", "items", "response", "payload", "content")
-            else -> listOf("data", "results", "result", "items", "response", "payload", "content")
-        }
-
-        // Xtream panels use different JSON envelopes. Search common wrappers
-        // without assuming the array is always at the root or inside data.
-        val wrapperKeys = listOf("data", "result", "response", "payload", "content")
-        val pending = java.util.ArrayDeque<Pair<JSONObject, Int>>()
-        pending.add(root to 0)
-        while (pending.isNotEmpty()) {
-            val (container, depth) = pending.removeFirst()
-
-            for (key in keys) {
-                container.optJSONArray(key)?.let { return it }
-                val nestedText = container.opt(key) as? String
-                if (nestedText != null && nestedText.trimStart().startsWith("[")) {
-                    runCatching { JSONArray(nestedText) }.getOrNull()?.let { return it }
-                }
-            }
-
-            if (depth < 4) {
-                for (key in wrapperKeys) {
-                    container.optJSONObject(key)?.let { pending.add(it to depth + 1) }
-                }
-            }
-        }
-
-        val authInfo = root.optJSONObject("user_info")
-        val auth = authInfo?.opt("auth")?.toString()
-        if (auth == "0" || auth.equals("false", true)) {
-            throw ErrorLoadingException("IPTV kullanıcı adı veya şifresi sunucu tarafından reddedildi.")
-        }
-        val message = root.optString("message").ifBlank {
-            root.optString("error").ifBlank {
-                root.optString("detail")
-            }
-        }
+        XtreamApiCompat.responseArray(raw, action)?.let { return it }
+        val apiError = XtreamApiCompat.apiError(raw)
+        if (apiError.isNotBlank()) throw ErrorLoadingException(apiError)
         throw ErrorLoadingException(
-            message.takeIf { it.isNotBlank() }
-                ?: "IPTV sunucusu $action için liste döndürmedi. Yanıt içinde beklenen kanal/kategori dizisi bulunamadı."
+            "Xtream sunucusu $action isteği için beklenen listeyi döndürmedi. Yanıt biçimi desteklenmiyor."
         )
     }
+
+    private suspend fun apiArray(
+        profile: XtreamProfile,
+        action: String,
+        extra: Map<String, String> = emptyMap(),
+        timeoutSeconds: Int = 25
+    ): JSONArray = parseApiArray(
+        apiText(profile, action, extra, timeoutSeconds),
+        action
+    )
 
     private fun decodeEpgText(raw: String): String {
         val value = raw.trim()
