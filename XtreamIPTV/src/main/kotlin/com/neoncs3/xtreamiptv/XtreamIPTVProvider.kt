@@ -137,34 +137,6 @@ class XtreamIPTVProvider : MainAPI() {
             val internalHost = URI(mainUrl).host.orEmpty()
             if (!uri.host.equals(internalHost, ignoreCase = true)) return null
             val parts = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
-            if (parts.size < 4 || parts[0] != "item" || parts[2] != "live") return null
-            val profileId = Uri.decode(parts[1])
-            val media = parts[3]
-            val id = media.substringBeforeLast('.', media)
-            val extension = media.substringAfterLast('.', "ts").lowercase(Locale.ROOT)
-            if (!profileId.matches(Regex("[A-Za-z0-9_-]{1,80}")) ||
-                !id.matches(Regex("[A-Za-z0-9_-]+")) ||
-                !extension.matches(Regex("[A-Za-z0-9]{1,8}"))
-            ) return null
-            val profile = XtreamProfileStore.byId(appContext, profileId) ?: return null
-            Route(
-                profileId = profile.id,
-                kind = "live",
-                id = id,
-                extension = extension,
-                title = "IPTV",
-                poster = "",
-                directSource = ""
-            )
-        }.getOrNull()
-    }
-
-    private fun parseLookupUrl(url: String): Route? {
-        return runCatching {
-            val uri = URI(url)
-            val internalHost = URI(mainUrl).host.orEmpty()
-            if (!uri.host.equals(internalHost, ignoreCase = true)) return null
-            val parts = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
             when {
                 parts.size >= 4 && parts[0] == "item" && parts[2] == "live" -> {
                     val profileId = Uri.decode(parts[1])
