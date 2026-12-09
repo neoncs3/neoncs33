@@ -1358,55 +1358,15 @@ internal object XtreamProfileSettings {
         Toast.makeText(context, "Abonelik ve içerik istatistikleri alınıyor...", Toast.LENGTH_SHORT).show()
         Thread({
             val result = try {
-                val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
-                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
-
-                fun request(action: String? = null): String {
-                    val actionQuery = action?.let {
-                        "&action=${URLEncoder.encode(it, "UTF-8")}"
-                    }.orEmpty()
-                    val endpoint = profile.server.trimEnd('/') + "/player_api.php?$credentials$actionQuery"
-                    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 10000
-                        readTimeout = 15000
-                        instanceFollowRedirects = true
-                        useCaches = false
-                        setRequestProperty(
-                            "User-Agent",
-                            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
-                        )
-                        setRequestProperty("Accept", "application/json, text/plain, */*")
-                    }
-
-                    return try {
-                        val code = connection.responseCode
-                        if (code !in 200..299) {
-                            throw IllegalStateException(
-                                (action ?: "Hesap bilgisi") + " HTTP $code yanıtı verdi."
-                            )
-                        }
-                        val size = connection.getHeaderFieldLong("Content-Length", -1L)
-                        if (size > 12L * 1024L * 1024L) {
-                            throw IllegalStateException("İstatistik yanıtı 12 MB sınırını aşıyor.")
-                        }
-                        connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                            val builder = StringBuilder()
-                            val buffer = CharArray(8192)
-                            while (true) {
-                                val count = reader.read(buffer)
-                                if (count < 0) break
-                                if (builder.length + count > 12 * 1024 * 1024) {
-                                    throw IllegalStateException("İstatistik yanıtı 12 MB sınırını aşıyor.")
-                                }
-                                builder.append(buffer, 0, count)
-                            }
-                            builder.toString().removePrefix("\uFEFF")
-                        }
-                    } finally {
-                        connection.disconnect()
-                    }
-                }
+                fun request(action: String? = null): String =
+                    XtreamApiCompat.requestApiText(
+                        profile.server,
+                        profile.username,
+                        profile.password,
+                        action,
+                        connectTimeoutMs = 10000,
+                        readTimeoutMs = 15000
+                    )
 
                 val root = runCatching { JSONObject(request()) }.getOrElse {
                     throw IllegalStateException("Sunucu abonelik bilgilerini JSON biçiminde göndermedi.")
@@ -1879,59 +1839,34 @@ internal object XtreamProfileSettings {
         Toast.makeText(context, "İlk 5 kanalın yayın adresleri kontrol ediliyor...", Toast.LENGTH_SHORT).show()
         Thread({
             val report = try {
-                fun request(action: String): String {
-                    val query = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
-                        "&password=${URLEncoder.encode(profile.password, "UTF-8")}" +
-                        "&action=${URLEncoder.encode(action, "UTF-8")}"
-                    val connection = (URL(profile.server.trimEnd('/') + "/player_api.php?" + query)
-                        .openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 8000
-                        readTimeout = 12000
-                        instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-                        setRequestProperty("Accept", "application/json, text/plain, */*")
-                    }
-                    return try {
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                        if (code !in 200..299) throw IllegalStateException("IPTV API HTTP $code yanıtı verdi.")
-                        body.removePrefix("\uFEFF")
-                    } finally {
-                        connection.disconnect()
-                    }
-                }
+                fun request(action: String): String =
+                    XtreamApiCompat.requestApiText(
+                        profile.server,
+                        profile.username,
+                        profile.password,
+                        action,
+                        connectTimeoutMs = 8000,
+                        readTimeoutMs = 12000
+                    )
 
                 val loginRoot = runCatching {
-                    val loginQuery = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
-                        "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
-                    val loginConnection = (URL(profile.server.trimEnd('/') + "/player_api.php?" + loginQuery)
-                        .openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 8000
-                        readTimeout = 12000
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-                    }
-                    try {
-                        JSONObject(loginConnection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-                    } finally {
-                        loginConnection.disconnect()
-                    }
+                    JSONObject(
+                        XtreamApiCompat.requestApiText(
+                            profile.server,
+                            profile.username,
+                            profile.password,
+                            connectTimeoutMs = 8000,
+                            readTimeoutMs = 12000
+                        )
+                    )
                 }.getOrNull()
                 val rawStreams = request("get_live_streams")
-                val streams = runCatching { JSONArray(rawStreams) }.getOrNull()
-                    ?: run {
-                        val objectRoot = runCatching { JSONObject(rawStreams) }.getOrElse {
-                            throw IllegalStateException("Sunucu canlı kanal listesini JSON olarak döndürmedi.")
+                val streams = XtreamApiCompat.responseArray(rawStreams, "get_live_streams")
+                    ?: throw IllegalStateException(
+                        XtreamApiCompat.apiError(rawStreams).ifBlank {
+                            "Sunucu canlı kanal listesi göndermedi."
                         }
-                        objectRoot.optJSONArray("streams")
-                            ?: objectRoot.optJSONArray("live_streams")
-                            ?: objectRoot.optJSONArray("channels")
-                            ?: objectRoot.optJSONArray("data")
-                            ?: objectRoot.optJSONObject("data")?.optJSONArray("streams")
-                            ?: throw IllegalStateException("Sunucu canlı kanal listesi göndermedi.")
-                    }
+                    )
                 val allowed = loginRoot?.optJSONObject("user_info")?.optJSONArray("allowed_output_formats")
                 val formats = buildList {
                     if (allowed != null) {
