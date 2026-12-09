@@ -176,8 +176,9 @@ internal object XtreamProfileStore {
             val credentialStart = if (routePrefixIndex >= 0) routePrefixIndex + 1 else 0
             if (parts.size < credentialStart + 2) return null
 
-            val username = URLDecoder.decode(parts[credentialStart], "UTF-8")
-            val password = URLDecoder.decode(parts[credentialStart + 1], "UTF-8")
+            // Path segments are not form-encoded: preserve literal '+' characters.
+            val username = Uri.decode(parts[credentialStart])
+            val password = Uri.decode(parts[credentialStart + 1])
             if (username.isBlank() || password.isBlank() ||
                 username.endsWith(".php", true) || password.endsWith(".php", true)
             ) return null
