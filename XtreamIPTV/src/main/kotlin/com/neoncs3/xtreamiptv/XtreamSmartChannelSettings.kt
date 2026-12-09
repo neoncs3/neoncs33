@@ -418,27 +418,21 @@ internal object XtreamSmartChannelSettings {
     }
 
     private fun fetchMediaBases(profile: XtreamProfile): List<String> {
-        val fallback = profile.server.trimEnd('/')
-        val query = "username=" + URLEncoder.encode(profile.username, "UTF-8") +
-            "&password=" + URLEncoder.encode(profile.password, "UTF-8")
-        val connection = (URL(fallback + "/player_api.php?" + query).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 9000
-            readTimeout = 12000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json")
-        }
-        val root = try {
-            val code = connection.responseCode
-            if (code !in 200..299) return listOf(fallback)
-            JSONObject(connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
-        } catch (_: Exception) {
-            return listOf(fallback)
-        } finally {
-            connection.disconnect()
-        }
-        val info = root.optJSONObject("server_info") ?: return listOf(fallback)
+        val fallbacks = XtreamApiCompat.apiBaseCandidates(profile.server)
+            .ifEmpty { listOf(profile.server.trimEnd('/')) }
+        val fallback = fallbacks.first()
+        val root = runCatching {
+            JSONObject(
+                XtreamApiCompat.requestApiText(
+                    profile.server,
+                    profile.username,
+                    profile.password,
+                    connectTimeoutMs = 9000,
+                    readTimeoutMs = 12000
+                )
+            )
+        }.getOrNull() ?: return fallbacks
+        val info = root.optJSONObject("server_info") ?: return fallbacks
         val inputUri = runCatching { URI(fallback) }.getOrNull()
         val protocol = info.optString("server_protocol")
             .lowercase(Locale.ROOT)
@@ -468,7 +462,7 @@ internal object XtreamSmartChannelSettings {
         httpsPort?.let { add("https", it) }
         add(serverUri.scheme ?: protocol, serverUri.port.takeIf { it > 0 })
         inputUri?.let { add(it.scheme ?: protocol, it.port.takeIf { it > 0 }) }
-        bases.add(fallback)
+        bases.addAll(fallbacks)
         return bases.toList()
     }
 
@@ -974,25 +968,14 @@ internal object XtreamSmartChannelSettings {
         XtreamSmartChannelStore.matchingM3uChannels(context, title, excludedId)
 
     private fun fetchXtreamChannels(profile: XtreamProfile): List<XtreamSmartFavorite> {
-        val query = "username=" + URLEncoder.encode(profile.username, "UTF-8") +
-            "&password=" + URLEncoder.encode(profile.password, "UTF-8") +
-            "&action=get_live_streams"
-        val url = profile.server.trimEnd('/') + "/player_api.php?" + query
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 12000
-            readTimeout = 30000
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", USER_AGENT)
-            setRequestProperty("Accept", "application/json")
-        }
-        val raw = try {
-            val code = connection.responseCode
-            if (code !in 200..299) throw IllegalStateException("Xtream kanal listesi HTTP " + code)
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-        } finally {
-            connection.disconnect()
-        }
+        val raw = XtreamApiCompat.requestApiText(
+            profile.server,
+            profile.username,
+            profile.password,
+            action = "get_live_streams",
+            connectTimeoutMs = 12000,
+            readTimeoutMs = 30000
+        )
         val array = parseLiveArray(raw)
         val seen = HashSet<String>()
         return buildList {
@@ -1024,16 +1007,11 @@ internal object XtreamSmartChannelSettings {
         }
     }
 
-    private fun parseLiveArray(raw: String): JSONArray {
-        runCatching { return JSONArray(raw) }
-        val root = JSONObject(raw)
-        val names = listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
-        for (name in names) {
-            root.optJSONArray(name)?.let { return it }
-        }
-        root.optJSONObject("data")?.let { nested ->
-            for (name in names) nested.optJSONArray(name)?.let { return it }
-        }
-        throw IllegalStateException("Xtream sunucusu canlı kanal listesi döndürmedi.")
-    }
+    private fun parseLiveArray(raw: String): JSONArray =
+        XtreamApiCompat.responseArray(raw, "get_live_streams")
+            ?: throw IllegalStateException(
+                XtreamApiCompat.apiError(raw).ifBlank {
+                    "Xtream sunucusu canlı kanal listesi döndürmedi."
+                }
+            )
 }
