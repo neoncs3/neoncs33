@@ -1229,7 +1229,7 @@ internal object XtreamProfileSettings {
         showSized(context, dialog!!)
     }
 
-    private fun showBackupRestore(context: Context) {    private fun showBackupRestore(context: Context) {
+    private fun showBackupRestore(context: Context) {
         AlertDialog.Builder(context)
             .setTitle("IPTV Yedekleme")
             .setItems(
@@ -2996,5 +2996,4 @@ internal object XtreamProfileSettings {
         }
         showSized(context, dialog!!)
     }
-}
 }
