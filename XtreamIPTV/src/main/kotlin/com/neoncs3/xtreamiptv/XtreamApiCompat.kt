@@ -88,6 +88,7 @@ internal object XtreamApiCompat {
     ): String {
         var lastCode = 0
         var sawNonJson = false
+        var lastApiError = ""
         for (base in apiBaseCandidates(server)) {
             var connection: HttpURLConnection? = null
             try {
@@ -118,6 +119,11 @@ internal object XtreamApiCompat {
                 if (body.length > 12 * 1024 * 1024) {
                     throw IllegalStateException("Xtream API yanıtı 12 MB sınırını aşıyor.")
                 }
+                val apiMessage = apiError(body)
+                if (apiMessage.isNotBlank()) {
+                    lastApiError = apiMessage
+                    continue
+                }
                 if (!isApiPayload(body, action)) {
                     sawNonJson = true
                     continue
@@ -133,6 +139,7 @@ internal object XtreamApiCompat {
             401, 403 -> throw IllegalStateException("Xtream sunucusu erişimi reddetti (HTTP $lastCode). Hesap veya IP iznini kontrol et.")
             404 -> throw IllegalStateException("player_api.php denenen API yollarında bulunamadı (HTTP 404).")
         }
+        if (lastApiError.isNotBlank()) throw IllegalStateException(lastApiError)
         if (sawNonJson) throw IllegalStateException("Xtream sunucusu API yerine HTML veya JSON olmayan yanıt döndürdü.")
         throw IllegalStateException("Xtream API adresine bağlanılamadı veya zaman aşımına uğradı.")
     }
@@ -189,10 +196,20 @@ internal object XtreamApiCompat {
                 container.optJSONObject(key)?.let { objectList ->
                     val values = JSONArray()
                     val names = objectList.keys()
+                    var objectCount = 0
+                    var invalidValue = false
                     while (names.hasNext()) {
-                        values.put(objectList.opt(names.next()))
+                        val value = objectList.opt(names.next())
+                        if (value !is JSONObject) {
+                            invalidValue = true
+                            break
+                        }
+                        objectCount++
+                        values.put(value)
                     }
-                    if (values.length() > 0) return values
+                    // Only convert a keyed object when it is genuinely a map of
+                    // records, not a wrapper carrying status/data/metadata fields.
+                    if (!invalidValue && objectCount > 0) return values
                 }
                 val nestedText = container.opt(key) as? String
                 if (nestedText != null) {
@@ -204,8 +221,18 @@ internal object XtreamApiCompat {
                         if (nestedObject != null) {
                             val values = JSONArray()
                             val names = nestedObject.keys()
-                            while (names.hasNext()) values.put(nestedObject.opt(names.next()))
-                            if (values.length() > 0) return values
+                            var objectCount = 0
+                            var invalidValue = false
+                            while (names.hasNext()) {
+                                val value = nestedObject.opt(names.next())
+                                if (value !is JSONObject) {
+                                    invalidValue = true
+                                    break
+                                }
+                                objectCount++
+                                values.put(value)
+                            }
+                            if (!invalidValue && objectCount > 0) return values
                         }
                     }
                 }
