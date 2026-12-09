@@ -864,7 +864,7 @@ class XtreamIPTVProvider : MainAPI() {
                 val format = formats.optString(index).lowercase().removePrefix(".")
                 if (format in setOf("m3u8", "ts") && format !in allowed) allowed.add(format)
             }
-            return allowed
+            return allowed.ifEmpty { listOf(preferred, "m3u8", "ts").distinct() }
         }
 
         // Older or non-standard panels may omit allowed_output_formats.
