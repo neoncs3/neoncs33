@@ -1810,46 +1810,15 @@ internal object XtreamProfileSettings {
         Toast.makeText(context, "Giriş ve IPTV kanal listeleri kontrol ediliyor...", Toast.LENGTH_SHORT).show()
         Thread({
             val result = try {
-                val credentials = "username=${URLEncoder.encode(profile.username, "UTF-8")}" +
-                    "&password=${URLEncoder.encode(profile.password, "UTF-8")}"
-
-                fun request(action: String?): String {
-                    val suffix = if (action.isNullOrBlank()) "" else "&action=${URLEncoder.encode(action, "UTF-8")}"
-                    val endpoint = profile.server.trimEnd('/') + "/player_api.php?$credentials$suffix"
-                    val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 10000
-                        readTimeout = 15000
-                        instanceFollowRedirects = true
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
-                        setRequestProperty("Accept", "application/json, text/plain, */*")
-                    }
-                    return try {
-                        val code = connection.responseCode
-                        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-                        if (code !in 200..299) {
-                            val safeBody = body
-                                .replace(profile.username, "[kullanıcı]", ignoreCase = true)
-                                .replace(profile.password, "[şifre]", ignoreCase = true)
-                                .replace(Regex("\\s+"), " ")
-                                .trim()
-                                .take(180)
-                            val endpointName = if (action.isNullOrBlank()) {
-                                "Giriş isteği"
-                            } else {
-                                action
-                            }
-                            throw IllegalStateException(
-                                "$endpointName HTTP $code yanıtı verdi." +
-                                    if (safeBody.isNotBlank()) " Sunucu yanıtı: $safeBody" else ""
-                            )
-                        }
-                        body
-                    } finally {
-                        connection.disconnect()
-                    }
-                }
+                fun request(action: String?): String =
+                    XtreamApiCompat.requestApiText(
+                        profile.server,
+                        profile.username,
+                        profile.password,
+                        action,
+                        connectTimeoutMs = 10000,
+                        readTimeoutMs = 15000
+                    )
 
                 val loginBody = request(null).removePrefix("\uFEFF")
                 val login = runCatching { JSONObject(loginBody) }.getOrElse {
@@ -1868,22 +1837,13 @@ internal object XtreamProfileSettings {
                 }
 
                 fun countArray(raw: String, action: String): Int {
-                    val root = runCatching { JSONArray(raw) }.getOrNull()
-                    if (root != null) return root.length()
-                    val objectRoot = runCatching { JSONObject(raw) }.getOrNull()
-                        ?: throw IllegalStateException("$action JSON liste döndürmedi.")
-                    val keys = when (action) {
-                        "get_live_categories" -> listOf("categories", "data", "results", "result", "items")
-                        else -> listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
-                    }
-                    for (key in keys) {
-                        objectRoot.optJSONArray(key)?.let { return it.length() }
-                        objectRoot.optJSONObject("data")?.optJSONArray(key)?.let { return it.length() }
-                    }
-                    val msg = objectRoot.optString("message").ifBlank { objectRoot.optString("error") }
-                    throw IllegalStateException(
-                        msg.ifBlank { "$action yanıtında kanal/kategori listesi bulunamadı." }
-                    )
+                    val array = XtreamApiCompat.responseArray(raw, action)
+                        ?: throw IllegalStateException(
+                            XtreamApiCompat.apiError(raw).ifBlank {
+                                "$action yanıtında kanal/kategori listesi bulunamadı."
+                            }
+                        )
+                    return array.length()
                 }
 
                 val categoriesCount = countArray(request("get_live_categories"), "get_live_categories")
