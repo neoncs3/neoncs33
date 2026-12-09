@@ -169,7 +169,14 @@ internal object XtreamProfileStore {
             val routePrefixIndex = parts.indexOfFirst {
                 it.lowercase() in setOf("live", "movie", "series", "timeshift")
             }
-            val credentialStart = if (routePrefixIndex >= 0) routePrefixIndex + 1 else 0
+            // Some Xtream providers publish credentials as /iptv/USER/PASS/.
+            // In that format "iptv" is the API base-path, not the username.
+            val iptvPrefixIndex = parts.indexOfFirst { it.equals("iptv", ignoreCase = true) }
+            val credentialStart = when {
+                routePrefixIndex >= 0 -> routePrefixIndex + 1
+                iptvPrefixIndex >= 0 -> iptvPrefixIndex + 1
+                else -> 0
+            }
             if (parts.size < credentialStart + 2) return null
 
             val username = URLDecoder.decode(parts[credentialStart], "UTF-8")
@@ -178,7 +185,11 @@ internal object XtreamProfileStore {
                 username.endsWith(".php", true) || password.endsWith(".php", true)
             ) return null
 
-            val prefix = if (routePrefixIndex >= 0) parts.take(routePrefixIndex) else emptyList()
+            val prefix = when {
+                routePrefixIndex >= 0 -> parts.take(routePrefixIndex)
+                iptvPrefixIndex >= 0 -> parts.take(iptvPrefixIndex + 1)
+                else -> emptyList()
+            }
             val basePath = if (prefix.isEmpty()) "" else "/" + prefix.joinToString("/")
             val server = URI(scheme, null, uri.host, uri.port, basePath, null, null)
                 .toASCIIString().trimEnd('/')
