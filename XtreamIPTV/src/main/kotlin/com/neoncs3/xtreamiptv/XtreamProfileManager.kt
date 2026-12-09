@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -923,42 +924,312 @@ internal object XtreamBackupStore {
 }
 
 internal object XtreamProfileSettings {
-    fun show(context: Context) {
-        val profiles = XtreamProfileStore.all(context)
-        val activeId = XtreamProfileStore.activeId(context)
-        val profileLabels = profiles.map { profile ->
-            val marker = if (profile.id == activeId) "✓ " else ""
-            val host = runCatching { URI(profile.server).host }.getOrNull().orEmpty()
-            "$marker${profile.name}  •  $host"
+    private object P {
+        const val BG = "#0B1420"
+        const val CARD = "#142235"
+        const val ALT = "#1A2B40"
+        const val BORDER = "#2B4058"
+        const val TEXT = "#F5F7FA"
+        const val MUTED = "#A7B6C8"
+        const val GOLD = "#F1B95A"
+        const val MINT = "#55D6BE"
+        const val RED = "#DD766E"
+    }
+    private fun col(v: String) = Color.parseColor(v)
+    private fun dp(c: Context, n: Int) = (n * c.resources.displayMetrics.density).toInt()
+    private fun panel(c: Context, bg: String = P.CARD, border: String = P.BORDER, radius: Int = 16) =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(c, radius).toFloat()
+            setColor(col(bg))
+            setStroke(dp(c, 1), col(border))
         }
-        val labels = (profileLabels + listOf(
-            "⚙ Ana Sayfa Kategorileri",
-            "Yedekleme / Geri Yükleme",
-            "Akıllı Kanal Kontrolü"
-        )).toTypedArray()
-
-        AlertDialog.Builder(context)
-            .setTitle("Xtream IPTV • Profiller")
-            .setItems(labels) { _, index ->
-                when {
-                    index == profiles.size -> showHomeCategorySettings(context)
-                    index == profiles.size + 1 -> showBackupRestore(context)
-                    index == profiles.size + 2 -> XtreamSmartChannelSettings.show(context)
-                    else -> profiles.getOrNull(index)?.let { showProfileActions(context, it) }
-                }
+    private fun txt(c: Context, value: String, size: Float, tint: String = P.TEXT, bold: Boolean = false) =
+        TextView(c).apply {
+            text = value
+            textSize = size
+            setTextColor(col(tint))
+            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+    private fun section(c: Context, value: String) =
+        txt(c, value.uppercase(), 12f, P.MUTED, true).apply {
+            letterSpacing = 0.08f
+            setPadding(dp(c, 4), dp(c, 17), dp(c, 4), dp(c, 8))
+        }
+    private fun chip(c: Context, value: String, bg: String, tint: String) =
+        txt(c, value, 11f, tint, true).apply {
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6))
+            background = panel(c, bg, bg, 30)
+        }
+    private fun menuCard(
+        c: Context, marker: String, title: String, detail: String,
+        accent: String = P.GOLD, click: () -> Unit
+    ): LinearLayout {
+        val row = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(c, 13), dp(c, 12), dp(c, 13), dp(c, 12))
+            background = panel(c)
+            isFocusable = true
+            isClickable = true
+            setOnFocusChangeListener { _, focused ->
+                background = panel(c, if (focused) "#1D3248" else P.CARD,
+                    if (focused) P.MINT else P.BORDER)
             }
-            .setPositiveButton("Profil Ekle") { _, _ ->
-                showEditor(context, null)
+            setOnClickListener { click() }
+        }
+        row.addView(txt(c, marker, 12f, "#101C29", true).apply {
+            gravity = android.view.Gravity.CENTER
+            background = panel(c, accent, accent, 12)
+        }, LinearLayout.LayoutParams(dp(c, 46), dp(c, 46)))
+        val texts = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(c, 12), 0, dp(c, 8), 0)
+        }
+        texts.addView(txt(c, title, 15f, P.TEXT, true))
+        texts.addView(txt(c, detail, 12f, P.MUTED).apply { setPadding(0, dp(c, 4), 0, 0) })
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(txt(c, "›", 27f, accent, true))
+        return row
+    }
+    private fun miniButton(c: Context, title: String, accent: String, click: () -> Unit) =
+        txt(c, title, 13f, accent, true).apply {
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9))
+            background = panel(c, P.ALT, accent, 12)
+            isFocusable = true
+            isClickable = true
+            setOnFocusChangeListener { _, focused ->
+                background = panel(c, if (focused) "#263B51" else P.ALT,
+                    if (focused) P.MINT else accent, 12)
             }
-            .setNeutralButton("M3U Listem") { _, _ ->
-                showM3uManager(context)
-            }
-            .setNegativeButton("Kapat", null)
-            .show()
+            setOnClickListener { click() }
+        }
+    private fun field(c: Context, parent: LinearLayout, caption: String, hint: String, value: String, type: Int): EditText {
+        parent.addView(txt(c, caption, 12f, P.MUTED, true).apply {
+            setPadding(dp(c, 3), dp(c, 10), dp(c, 3), dp(c, 6))
+        })
+        val edit = EditText(c).apply {
+            this.hint = hint
+            setText(value)
+            inputType = type
+            setSingleLine(true)
+            textSize = 15f
+            setTextColor(col(P.TEXT))
+            setHintTextColor(col("#72849A"))
+            setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12))
+            minHeight = dp(c, 48)
+            background = panel(c, P.ALT, P.BORDER, 12)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(c, 5) }
+        }
+        parent.addView(edit)
+        return edit
+    }
+    private fun showSized(c: Context, dialog: AlertDialog) {
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        val m = c.resources.displayMetrics
+        dialog.window?.setLayout((m.widthPixels * .94f).toInt().coerceAtMost(dp(c, 760)), (m.heightPixels * .9f).toInt())
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(col(P.GOLD))
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(col(P.MUTED))
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(col(P.MINT))
     }
 
+    fun show(context: Context) {
+        val profiles = XtreamProfileStore.all(context)
+        val active = XtreamProfileStore.active(context)
+        var dialog: AlertDialog? = null
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
+            background = panel(context, P.BG, P.BG, 18)
+        }
+        val hero = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 18), dp(context, 17), dp(context, 18), dp(context, 17))
+            background = panel(context, "#172A3F", "#38516B", 18)
+        }
+        hero.addView(txt(context, "NEON  /  XTREAM IPTV", 11f, P.MINT, true))
+        hero.addView(txt(context, "Profiller ve Ayarlar", 23f, P.TEXT, true).apply {
+            setPadding(0, dp(context, 5), 0, dp(context, 4))
+        })
+        hero.addView(txt(context, "Bağlantılarını ve ana sayfa düzenini tek yerden yönet.", 13f, P.MUTED))
+        body.addView(hero)
 
-    private fun showBackupRestore(context: Context) {
+        body.addView(section(context, "Aktif bağlantı"))
+        val activePanel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
+            background = panel(context, "#142C38", "#36796F", 16)
+        }
+        if (active != null) {
+            val line = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            line.addView(txt(context, active.name, 17f, P.TEXT, true),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            line.addView(chip(context, "AKTİF", "#24584F", P.MINT))
+            activePanel.addView(line)
+            activePanel.addView(txt(context, runCatching { URI(active.server).host }.getOrNull().orEmpty(), 13f, P.MUTED)
+                .apply { setPadding(0, dp(context, 7), 0, dp(context, 3)) })
+            activePanel.addView(txt(context, "Kullanıcı: ${active.username}", 12f, P.MUTED))
+        } else {
+            activePanel.addView(txt(context, "Henüz profil eklenmedi", 16f, P.TEXT, true))
+            activePanel.addView(txt(context, "Başlamak için bir Xtream bağlantısı ekle.", 13f, P.MUTED))
+        }
+        body.addView(activePanel)
+
+        body.addView(section(context, "Kayıtlı profiller  •  ${profiles.size}"))
+        if (profiles.isEmpty()) {
+            body.addView(menuCard(context, "+", "İlk profili ekle", "Sunucu ve hesap bilgilerini gir.", P.MINT) {
+                dialog?.dismiss()
+                showEditor(context, null)
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
+        } else profiles.forEach { profile ->
+            val isActive = profile.id == active?.id
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
+                background = panel(context, if (isActive) "#142C38" else P.CARD,
+                    if (isActive) "#36796F" else P.BORDER, 15)
+                isFocusable = true
+                isClickable = true
+                setOnFocusChangeListener { _, focused ->
+                    background = panel(context, if (focused || isActive) "#193747" else P.CARD,
+                        if (focused) P.GOLD else if (isActive) "#36796F" else P.BORDER, 15)
+                }
+                setOnClickListener {
+                    dialog?.dismiss()
+                    showProfileActions(context, profile)
+                }
+            }
+            val line = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            line.addView(txt(context, profile.name, 16f, P.TEXT, true),
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            if (isActive) line.addView(chip(context, "AKTİF", "#24584F", P.MINT))
+            card.addView(line)
+            card.addView(txt(context, runCatching { URI(profile.server).host }.getOrNull().orEmpty(), 12f, P.MUTED)
+                .apply { setPadding(0, dp(context, 5), 0, dp(context, 2)) })
+            card.addView(txt(context, "Kullanıcı: ${profile.username}", 11f, P.MUTED))
+            val buttons = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.END
+                setPadding(0, dp(context, 10), 0, 0)
+            }
+            if (!isActive) buttons.addView(miniButton(context, "Aktif Et", P.MINT) {
+                XtreamProfileStore.setActive(context, profile.id)
+                Toast.makeText(context, "${profile.name} aktif profil oldu.", Toast.LENGTH_SHORT).show()
+                dialog?.dismiss()
+                show(context)
+            })
+            buttons.addView(miniButton(context, "Yönet", P.GOLD) {
+                dialog?.dismiss()
+                showProfileActions(context, profile)
+            })
+            card.addView(buttons)
+            body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 9) })
+        }
+
+        body.addView(miniButton(context, "+  Profil Ekle", P.GOLD) {
+            dialog?.dismiss()
+            showEditor(context, null)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 4) })
+
+        body.addView(section(context, "Ayarlar ve araçlar"))
+        body.addView(menuCard(context, "TV", "Ana Sayfa Kategorileri", "Görünecek canlı TV gruplarını seç", P.MINT) {
+            dialog?.dismiss()
+            showHomeCategorySettings(context)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
+        body.addView(menuCard(context, "M3U", "M3U Kanallarım", "Elle eklenen kanalları yönet", P.GOLD) {
+            dialog?.dismiss()
+            showM3uManager(context)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
+        body.addView(menuCard(context, "YDK", "Yedekleme / Geri Yükleme", "Profil ve kategori tercihlerini koru", "#9DAFEF") {
+            dialog?.dismiss()
+            showBackupRestore(context)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
+        body.addView(menuCard(context, "TEST", "Akıllı Kanal Kontrolü", "Yayınları ve eksik logoları kontrol et", "#E69C77") {
+            dialog?.dismiss()
+            XtreamSmartChannelSettings.show(context)
+        })
+
+        val scroll = ScrollView(context).apply {
+            isFillViewport = true
+            isScrollbarFadingEnabled = false
+            addView(body, ViewGroup.LayoutParams(-1, -2))
+        }
+        dialog = AlertDialog.Builder(context).setView(scroll).setNegativeButton("Kapat", null).create()
+        showSized(context, dialog!!)
+    }
+
+    private fun showProfileActions(context: Context, profile: XtreamProfile) {
+        var dialog: AlertDialog? = null
+        val selected = XtreamProfileStore.active(context)?.id == profile.id
+        val host = runCatching { URI(profile.server).host }.getOrNull().orEmpty()
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 12))
+            background = panel(context, P.BG, P.BG, 18)
+        }
+        val hero = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 17), dp(context, 16), dp(context, 17), dp(context, 16))
+            background = panel(context, "#172A3F", "#38516B", 18)
+        }
+        hero.addView(txt(context, "PROFİL YÖNETİMİ", 11f, P.MINT, true))
+        hero.addView(txt(context, profile.name, 21f, P.TEXT, true).apply {
+            setPadding(0, dp(context, 5), 0, dp(context, 4))
+        })
+        hero.addView(txt(context, host, 13f, P.MUTED))
+        if (selected) hero.addView(chip(context, "ŞU ANDA AKTİF", "#24584F", P.MINT))
+        body.addView(hero)
+        body.addView(section(context, "Bağlantı işlemleri"))
+        val choices = mutableListOf<Triple<String, String, String>>()
+        if (!selected) choices.add(Triple("✓", "Bu profili aktif et", "Ana sayfada bu hesabı kullan"))
+        choices.add(Triple("DÜZ", "Profili düzenle", "Sunucu, kullanıcı ve EPG bilgilerini değiştir"))
+        choices.add(Triple("INFO", "Abonelik bilgileri", "Hesap durumu ve bitiş tarihini görüntüle"))
+        choices.add(Triple("TEST", "Bağlantıyı test et", "Xtream API girişini doğrula"))
+        choices.add(Triple("TV", "İlk 5 kanalın adresini kontrol et", "Örnek yayın adreslerini denetle"))
+        choices.add(Triple("DNS", "Alan adı değişikliğini ara", "Yeni sunucu adresini doğrula"))
+        choices.add(Triple("SİL", "Profili sil", "Bu profili cihazdan kaldır"))
+        choices.forEachIndexed { index, item ->
+            val accent = if (item.second == "Profili sil") P.RED else if (index == 0 && !selected) P.MINT else P.GOLD
+            body.addView(menuCard(context, item.first, item.second, item.third, accent) {
+                dialog?.dismiss()
+                when (item.second) {
+                    "Bu profili aktif et" -> {
+                        XtreamProfileStore.setActive(context, profile.id)
+                        Toast.makeText(context, "${profile.name} aktif profil oldu.", Toast.LENGTH_SHORT).show()
+                        show(context)
+                    }
+                    "Profili düzenle" -> showEditor(context, profile)
+                    "Abonelik bilgileri" -> showAccountInfo(context, profile)
+                    "Bağlantıyı test et" -> testConnection(context, profile)
+                    "İlk 5 kanalın adresini kontrol et" -> testFirstChannels(context, profile)
+                    "Alan adı değişikliğini ara" -> detectDomainChange(context, profile)
+                    "Profili sil" -> confirmDelete(context, profile)
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
+        }
+        val scroll = ScrollView(context).apply { addView(body) }
+        dialog = AlertDialog.Builder(context).setView(scroll).setNegativeButton("Geri", null).create()
+        dialog!!.setOnShowListener {
+            dialog!!.getButton(AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener {
+                dialog!!.dismiss()
+                show(context)
+            }
+        }
+        showSized(context, dialog!!)
+    }
+
+    private fun showBackupRestore(context: Context) {    private fun showBackupRestore(context: Context) {
         AlertDialog.Builder(context)
             .setTitle("IPTV Yedekleme")
             .setItems(
@@ -2628,51 +2899,37 @@ internal object XtreamProfileSettings {
     }
 
     private fun showEditor(context: Context, existing: XtreamProfile?) {
-        val content = LinearLayout(context).apply {
+        val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 8)
+            setPadding(dp(context, 18), dp(context, 14), dp(context, 18), dp(context, 14))
+            background = panel(context, P.BG, P.BG, 18)
         }
-
-        fun addField(hintText: String, value: String, inputTypeValue: Int): EditText {
-            val field = EditText(context).apply {
-                hint = hintText
-                setText(value)
-                inputType = inputTypeValue
-                setSingleLine(true)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            }
-            content.addView(field)
-            return field
+        val hero = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 17), dp(context, 16), dp(context, 17), dp(context, 16))
+            background = panel(context, "#172A3F", "#38516B", 18)
         }
-
-        val nameField = addField(
-            "Profil adı (ör. Ev / Spor)",
-            existing?.name.orEmpty(),
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        )
-        val serverField = addField(
-            "Sunucu veya tam Xtream URL'si (tek parça bağlantı yapıştırabilirsin)",
-            existing?.server.orEmpty(),
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        )
-        val usernameField = addField(
-            "Kullanıcı adı",
-            existing?.username.orEmpty(),
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL
-        )
-        val passwordField = addField(
-            "Şifre",
-            existing?.password.orEmpty(),
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        )
-        val epgUrlField = addField(
-            "XMLTV EPG URL'si (isteğe bağlı, .xml veya .xml.gz)",
-            existing?.epgUrl.orEmpty(),
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        )
+        hero.addView(txt(context, "NEON  /  PROFİL", 11f, P.MINT, true))
+        hero.addView(txt(context, if (existing == null) "Yeni IPTV Profili" else "Profili Düzenle",
+            22f, P.TEXT, true).apply { setPadding(0, dp(context, 5), 0, dp(context, 4)) })
+        hero.addView(txt(context,
+            "Tam Xtream bağlantısını tek parça yapıştırırsan kullanıcı bilgileri otomatik ayrıştırılır.",
+            12f, P.MUTED))
+        body.addView(hero)
+        body.addView(section(context, "Profil bilgisi"))
+        val nameField = field(context, body, "PROFİL ADI", "Örn. Ev / Spor / Yedek",
+            existing?.name.orEmpty(), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+        body.addView(section(context, "Xtream bağlantısı"))
+        val serverField = field(context, body, "SUNUCU ADRESİ VEYA TAM XTREAM URL'Sİ",
+            "https://sunucu-adresi:port", existing?.server.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        val usernameField = field(context, body, "KULLANICI ADI", "Xtream kullanıcı adın",
+            existing?.username.orEmpty(), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_NORMAL)
+        val passwordField = field(context, body, "ŞİFRE", "Xtream şifren",
+            existing?.password.orEmpty(), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        body.addView(section(context, "Program rehberi  •  isteğe bağlı"))
+        val epgField = field(context, body, "XMLTV EPG ADRESİ", "https://sunucu-adresi/epg.xml",
+            existing?.epgUrl.orEmpty(), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
 
         serverField.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -2683,71 +2940,60 @@ internal object XtreamProfileSettings {
                 if (passwordField.text.isNullOrBlank()) passwordField.setText(parsed.password)
             }
         })
-
         val scroll = ScrollView(context).apply {
-            addView(content)
+            isFillViewport = true
+            isScrollbarFadingEnabled = false
+            addView(body, ViewGroup.LayoutParams(-1, -2))
         }
-
-        val dialog = AlertDialog.Builder(context)
-            .setTitle(if (existing == null) "Yeni IPTV Profili" else "Profili Düzenle")
-            .setView(scroll)
-            .setPositiveButton("Kaydet", null)
-            .setNegativeButton("İptal", null)
-            .create()
-
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val rawServer = serverField.text.toString().trim()
-                val parsedConnection = XtreamProfileStore.parseConnectionUrl(rawServer)
-                val server = XtreamProfileStore.normalizeServer(rawServer)
-                val profileName = nameField.text.toString().trim().ifBlank {
-                    runCatching { URI(server.orEmpty()).host.orEmpty() }.getOrDefault("")
+        var dialog: AlertDialog? = null
+        dialog = AlertDialog.Builder(context).setView(scroll)
+            .setPositiveButton("Kaydet", null).setNegativeButton("İptal", null).create()
+        dialog!!.setOnShowListener {
+            dialog!!.getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                setTextColor(col(P.GOLD))
+                setOnClickListener {
+                    val rawServer = serverField.text.toString().trim()
+                    val parsed = XtreamProfileStore.parseConnectionUrl(rawServer)
+                    val server = XtreamProfileStore.normalizeServer(rawServer)
+                    val profileName = nameField.text.toString().trim().ifBlank {
+                        runCatching { URI(server.orEmpty()).host.orEmpty() }.getOrDefault("")
+                    }
+                    val username = usernameField.text.toString().trim().ifBlank { parsed?.username.orEmpty() }
+                    val password = passwordField.text.toString().ifBlank { parsed?.password.orEmpty() }
+                    val epg = epgField.text.toString().trim()
+                    val epgUri = if (epg.isBlank()) null else runCatching { URI(epg) }.getOrNull()
+                    val error = when {
+                        profileName.isBlank() -> "Profil adı otomatik oluşturulamadı; profil adı gir."
+                        server == null -> "Geçerli bir http:// veya https:// sunucu adresi gir."
+                        username.isBlank() -> "Kullanıcı adı gir."
+                        password.isBlank() -> "Şifre gir."
+                        epg.isNotBlank() && (epgUri == null || epgUri.scheme !in setOf("http", "https") || epgUri.host.isNullOrBlank()) ->
+                            "XMLTV EPG adresi geçerli bir http:// veya https:// URL olmalı."
+                        else -> null
+                    }
+                    if (error != null) {
+                        Toast.makeText(context, error, Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    val saved = XtreamProfile(
+                        id = existing?.id ?: UUID.randomUUID().toString(),
+                        name = profileName, server = server!!, username = username,
+                        password = password, epgUrl = epg
+                    )
+                    val list = XtreamProfileStore.all(context).toMutableList()
+                    val oldIndex = list.indexOfFirst { it.id == saved.id }
+                    if (oldIndex >= 0) list[oldIndex] = saved else list.add(saved)
+                    XtreamProfileStore.save(context, list)
+                    if (XtreamProfileStore.activeId(context).isNullOrBlank()) {
+                        XtreamProfileStore.setActive(context, saved.id)
+                    }
+                    dialog!!.dismiss()
+                    Toast.makeText(context, "Profil kaydedildi", Toast.LENGTH_SHORT).show()
+                    show(context)
                 }
-                val username = usernameField.text.toString().trim()
-                    .ifBlank { parsedConnection?.username.orEmpty() }
-                val password = passwordField.text.toString()
-                    .ifBlank { parsedConnection?.password.orEmpty() }
-                val epgUrl = epgUrlField.text.toString().trim()
-                val epgUri = if (epgUrl.isBlank()) null else runCatching { URI(epgUrl) }.getOrNull()
-
-                val error = when {
-                    profileName.isBlank() -> "Profil adı otomatik oluşturulamadı; profil adı gir."
-                    server == null -> "Geçerli bir http:// veya https:// sunucu adresi gir."
-                    username.isBlank() -> "Kullanıcı adı gir."
-                    password.isBlank() -> "Şifre gir."
-                    epgUrl.isNotBlank() &&
-                        (epgUri == null || epgUri.scheme !in setOf("http", "https") || epgUri.host.isNullOrBlank()) ->
-                        "XMLTV EPG adresi geçerli bir http:// veya https:// URL olmalı."
-                    else -> null
-                }
-
-                if (error != null) {
-                    Toast.makeText(context, error, Toast.LENGTH_LONG).show()
-                    return@setOnClickListener
-                }
-
-                val saved = XtreamProfile(
-                    id = existing?.id ?: UUID.randomUUID().toString(),
-                    name = profileName,
-                    server = server!!,
-                    username = username,
-                    password = password,
-                    epgUrl = epgUrl
-                )
-                val profiles = XtreamProfileStore.all(context).toMutableList()
-                val oldIndex = profiles.indexOfFirst { it.id == saved.id }
-                if (oldIndex >= 0) profiles[oldIndex] = saved else profiles.add(saved)
-                XtreamProfileStore.save(context, profiles)
-
-                if (XtreamProfileStore.activeId(context).isNullOrBlank()) {
-                    XtreamProfileStore.setActive(context, saved.id)
-                }
-
-                dialog.dismiss()
-                Toast.makeText(context, "Profil kaydedildi", Toast.LENGTH_SHORT).show()
-                show(context)
             }
+            dialog!!.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(col(P.MUTED))
         }
-        dialog.show()
+        showSized(context, dialog!!)
     }
 }
