@@ -284,20 +284,32 @@ class XtreamIPTVProvider : MainAPI() {
         }
 
         val keys = when (action) {
-            "get_live_categories" -> listOf("categories", "data", "results", "result", "items")
+            "get_live_categories" -> listOf("categories", "category", "data", "results", "result", "items")
             "get_live_streams" -> listOf("streams", "live_streams", "channels", "data", "results", "result", "items")
             "get_short_epg" -> listOf("epg_listings", "epg", "listings", "programmes", "programs", "data", "results", "result", "items")
             else -> listOf("data", "results", "result", "items")
         }
 
-        val containers = buildList {
-            add(root)
-            root.optJSONObject("data")?.let(::add)
-            root.optJSONObject("result")?.let(::add)
-        }
-        for (container in containers) {
+        // Xtream panels use different JSON envelopes. Search common wrappers
+        // without assuming the array is always at the root or inside data.
+        val wrapperKeys = listOf("data", "result", "response", "payload", "content")
+        val pending = java.util.ArrayDeque<Pair<JSONObject, Int>>()
+        pending.add(root to 0)
+        while (pending.isNotEmpty()) {
+            val (container, depth) = pending.removeFirst()
+
             for (key in keys) {
                 container.optJSONArray(key)?.let { return it }
+                val nestedText = container.opt(key) as? String
+                if (nestedText != null && nestedText.trimStart().startsWith("[")) {
+                    runCatching { JSONArray(nestedText) }.getOrNull()?.let { return it }
+                }
+            }
+
+            if (depth < 4) {
+                for (key in wrapperKeys) {
+                    container.optJSONObject(key)?.let { pending.add(it to depth + 1) }
+                }
             }
         }
 
@@ -313,7 +325,7 @@ class XtreamIPTVProvider : MainAPI() {
         }
         throw ErrorLoadingException(
             message.takeIf { it.isNotBlank() }
-                ?: "IPTV sunucusu $action için liste döndürmedi. Gelen yanıt biçimi desteklenmiyor."
+                ?: "IPTV sunucusu $action için liste döndürmedi. Yanıt içinde beklenen kanal/kategori dizisi bulunamadı."
         )
     }
 
@@ -882,19 +894,28 @@ class XtreamIPTVProvider : MainAPI() {
         page: Int,
         sectionName: String
     ): HomePageResponse {
-        val categoryNames = try {
+        // Category names are useful but not mandatory: some panels expose only
+        // category_id on streams, while others include category_name inline.
+        val categoryNames = runCatching {
             categoryNameMap(apiArray(profile, "get_live_categories"))
-        } catch (_: ErrorLoadingException) {
-            emptyMap()
-        }
+        }.getOrDefault(emptyMap())
 
         val streams = apiArray(profile, "get_live_streams")
+        if (streams.length() == 0) {
+            throw ErrorLoadingException(
+                "Xtream girişi yanıt verdi ancak get_live_streams boş liste döndürdü. " +
+                    "Hesabın canlı TV yetkisini ve aktif aboneliğini kontrol et."
+            )
+        }
+
         val grouped = LinkedHashMap<String, MutableList<JSONObject>>()
         val seenStreamIds = HashSet<String>()
         for (i in 0 until streams.length()) {
             val item = streams.optJSONObject(i) ?: continue
-            val streamId = jsonText(item, "stream_id", "id")
-            if (streamId.isNotBlank() && !seenStreamIds.add(streamId)) continue
+            val streamId = jsonText(item, "stream_id", "streamId", "id")
+            if (streamId.isBlank() || !streamId.matches(Regex("[A-Za-z0-9_-]+"))) continue
+            if (!seenStreamIds.add(streamId)) continue
+
             val categoryId = jsonText(item, "category_id", "categoryId")
             val inlineCategory = jsonText(
                 item,
@@ -902,7 +923,8 @@ class XtreamIPTVProvider : MainAPI() {
                 "categoryName",
                 "category_title",
                 "group-title",
-                "group"
+                "group",
+                "category"
             )
             val category = categoryNames[categoryId]
                 ?: inlineCategory.takeIf { it.isNotBlank() }
@@ -910,38 +932,62 @@ class XtreamIPTVProvider : MainAPI() {
             grouped.getOrPut(category) { mutableListOf() }.add(item)
         }
 
+        if (grouped.isEmpty()) {
+            throw ErrorLoadingException(
+                "Sunucu canlı kanal yanıtı gönderdi (" + streams.length() + " kayıt) ancak " +
+                    "kayıtlarda geçerli stream_id / id alanı bulunamadı."
+            )
+        }
+
         // Keep visibility independent for each Xtream account profile.
         XtreamHomeCategoryStore.migrateLegacyXtream(appContext, profile.id, grouped.keys)
-        // Persist the categories actually used for the home page. The settings
-        // screen reads this same list instead of making a second API request.
         XtreamHomeCategoryStore.rememberXtream(appContext, profile.id, grouped.keys)
 
         val offset = (page.coerceAtLeast(1) - 1) * pageSize
         val rows = mutableListOf<HomePageList>()
         var hasNext = false
+        var visibleCategoryCount = 0
+        var rejectedChannelCount = 0
         grouped.forEach { (category, items) ->
             if (XtreamHomeCategoryStore.isVisible(
                     appContext,
                     XtreamHomeCategoryStore.xtreamKey(profile.id, category)
                 )
             ) {
-                val responses = items.drop(offset).take(pageSize)
-                    .mapNotNull { createSearchResponse(profile, it, category) }
+                visibleCategoryCount++
+                val pageItems = items.drop(offset).take(pageSize)
+                val responses = pageItems.mapNotNull { createSearchResponse(profile, it, category) }
+                rejectedChannelCount += pageItems.size - responses.size
                 if (responses.isNotEmpty()) rows.add(HomePageList(category, responses, false))
                 if (items.size > offset + pageSize) hasNext = true
             }
         }
 
-        if (rows.isEmpty() && streams.length() == 0) {
-            throw ErrorLoadingException(
-                "Canlı kanal listesi boş veya tanınmayan biçimde döndü (get_live_streams: " +
-                    streams.length() + ")."
-            )
+        if (rows.isEmpty() && page <= 1) {
+            val reason = when {
+                visibleCategoryCount == 0 ->
+                    "Canlı TV kategorileri bulundu ancak hepsi gizli. Eklenti ayarlarından " +
+                        "Ana Sayfa Kategorileri bölümünde göstermek istediklerini aç."
+                rejectedChannelCount > 0 ->
+                    "Canlı kanal kayıtları alındı ancak kanal kimlikleri CloudStream kartlarına dönüştürülemedi."
+                else ->
+                    "Canlı TV kategorileri bulundu ancak bu sayfada gösterilebilir kanal kartı oluşmadı."
+            }
+            throw ErrorLoadingException(reason)
         }
         return newHomePageResponse(rows, hasNext)
     }
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        // Respect the MainPageData route (same contract as the reference Xtream implementation).
+        // This Neon build intentionally exposes only the Live catalogue.
+        val requestedPath = runCatching { URI(request.data).path.orEmpty() }
+            .getOrDefault(request.data.substringBefore('?'))
+        val section = requestedPath.substringAfterLast('/').lowercase()
+        if (section.isNotBlank() && section !in setOf("live", "catalog")) {
+            return diagnosticPage("Bu Xtream eklentisi şu anda yalnızca Canlı TV kataloğunu destekliyor.")
+        }
+
         val rows = mutableListOf<HomePageList>()
         var hasNext = false
         var profileError: String? = null
@@ -960,22 +1006,35 @@ class XtreamIPTVProvider : MainAPI() {
             }
         }
 
-        XtreamM3uStore.all(appContext)
-            .groupBy { it.group.ifBlank { "Kendi M3U" } }
-            .forEach { (group, channels) ->
-                if (XtreamHomeCategoryStore.isVisible(
-                        appContext,
-                        XtreamHomeCategoryStore.m3uKey(group)
-                    )
-                ) {
-                    val items = channels.map(::createManualM3uResponse)
-                    if (items.isNotEmpty()) {
-                        rows.add(HomePageList("M3U • $group", items, false))
+        if (page <= 1) {
+            XtreamM3uStore.all(appContext)
+                .groupBy { it.group.ifBlank { "Kendi M3U" } }
+                .forEach { (group, channels) ->
+                    if (XtreamHomeCategoryStore.isVisible(
+                            appContext,
+                            XtreamHomeCategoryStore.m3uKey(group)
+                        )
+                    ) {
+                        val items = channels.map(::createManualM3uResponse)
+                        if (items.isNotEmpty()) rows.add(HomePageList("M3U • " + group, items, false))
                     }
                 }
+
+            val recentItems = XtreamRecentChannelStore.all(appContext)
+                .mapNotNull(::createRecentResponse)
+            if (recentItems.isNotEmpty()) {
+                rows.add(0, HomePageList("⏱ Son İzlenen 10 Kanal", recentItems, false))
             }
 
-        if (profileError != null && rows.isNotEmpty()) {
+            val favoriteItems = XtreamSmartChannelStore.all(appContext)
+                .mapNotNull(::createFavoriteResponse)
+            if (favoriteItems.isNotEmpty()) {
+                rows.add(0, HomePageList("★ Favorilerim", favoriteItems, false))
+            }
+        }
+
+        if (profileError != null) {
+            if (rows.isEmpty()) return diagnosticPage(profileError)
             val errorItem = newLiveSearchResponse(
                 "IPTV bağlantı uyarısı: " + profileError.replace(Regex("\\s+"), " ").take(120),
                 "xtream-error://" + enc(profileError),
@@ -984,21 +1043,9 @@ class XtreamIPTVProvider : MainAPI() {
             rows.add(0, HomePageList("Xtream Profil Durumu", listOf(errorItem), false))
         }
 
-        val recentItems = XtreamRecentChannelStore.all(appContext)
-            .mapNotNull(::createRecentResponse)
-        if (page <= 1 && recentItems.isNotEmpty()) {
-            rows.add(0, HomePageList("⏱ Son İzlenen 10 Kanal", recentItems, false))
-        }
-
-        val favoriteItems = XtreamSmartChannelStore.all(appContext)
-            .mapNotNull(::createFavoriteResponse)
-        if (favoriteItems.isNotEmpty()) {
-            rows.add(0, HomePageList("★ Favorilerim", favoriteItems, false))
-        }
-
         if (rows.isEmpty()) {
             return diagnosticPage(
-                profileError ?: "Ana sayfada gösterilecek kategori kalmadı. Eklenti ayarlarından kategorileri yeniden aç."
+                "Ana sayfada gösterilecek kategori yok. Profil bağlantısını ve kategori görünürlük ayarlarını kontrol et."
             )
         }
         return newHomePageResponse(rows, hasNext)
