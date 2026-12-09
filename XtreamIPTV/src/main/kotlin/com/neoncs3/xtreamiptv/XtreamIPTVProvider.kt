@@ -360,7 +360,7 @@ class XtreamIPTVProvider : MainAPI() {
                         "Accept" to "application/json, text/plain, */*",
                         "Referer" to base.trimEnd('/') + "/"
                     ),
-                    timeout = timeoutSeconds
+                    timeout = timeoutSeconds.toLong()
                 )
             } catch (error: Exception) {
                 lastError = error
