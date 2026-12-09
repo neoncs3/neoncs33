@@ -800,10 +800,11 @@ class XtreamIPTVProvider : MainAPI() {
      * and retain the user-entered URL as a fallback.
      */
     private suspend fun mediaServerBases(profile: XtreamProfile): List<String> {
-        val fallback = profile.server.trimEnd('/')
+        val fallbackBases = XtreamApiCompat.apiBaseCandidates(profile.server)
+            .ifEmpty { listOf(profile.server.trimEnd('/')) }
         val root = runCatching { JSONObject(apiText(profile, null)) }.getOrNull()
-            ?: return listOf(fallback)
-        val info = root.optJSONObject("server_info") ?: return listOf(fallback)
+            ?: return fallbackBases
+        val info = root.optJSONObject("server_info") ?: return fallbackBases
         val inputUri = runCatching { URI(profile.server) }.getOrNull()
 
         val protocol = jsonText(info, "server_protocol").lowercase()
@@ -815,9 +816,9 @@ class XtreamIPTVProvider : MainAPI() {
         val serverUri = runCatching {
             if (serverValue.isBlank()) inputUri
             else URI(if (serverValue.contains("://")) serverValue else "$protocol://$serverValue")
-        }.getOrNull() ?: inputUri ?: return listOf(fallback)
+        }.getOrNull() ?: inputUri ?: return fallbackBases
 
-        val host = serverUri.host ?: inputUri?.host ?: return listOf(fallback)
+        val host = serverUri.host ?: inputUri?.host ?: return fallbackBases
         val httpPort = jsonText(info, "port").toIntOrNull()?.takeIf { it in 1..65535 }
         val httpsPort = jsonText(info, "https_port").toIntOrNull()?.takeIf { it in 1..65535 }
         val serverUriPort = serverUri.port.takeIf { it in 1..65535 }
@@ -826,10 +827,10 @@ class XtreamIPTVProvider : MainAPI() {
             .ifBlank { inputUri?.path?.trimEnd('/').orEmpty() }
 
         val bases = linkedSetOf<String>()
-        fun addBase(scheme: String, port: Int?) {
+        fun addBase(scheme: String, port: Int?, basePath: String = path) {
             if (scheme != "http" && scheme != "https") return
             runCatching {
-                URI(scheme, null, host, port ?: -1, path, null, null)
+                URI(scheme, null, host, port ?: -1, basePath, null, null)
                     .toASCIIString()
                     .trimEnd('/')
             }.getOrNull()?.let(bases::add)
@@ -842,9 +843,12 @@ class XtreamIPTVProvider : MainAPI() {
         addBase(serverUri.scheme?.lowercase() ?: protocol, serverUriPort)
         inputUri?.let {
             val inputScheme = it.scheme?.lowercase()
-            if (inputScheme == "http" || inputScheme == "https") addBase(inputScheme, inputPort)
+            if (inputScheme == "http" || inputScheme == "https") addBase(inputScheme, inputPort, it.path.orEmpty().trimEnd('/'))
         }
-        bases.add(fallback)
+
+        // API proxy paths and media paths are not always the same. Keep both
+        // candidates so the playback source resolver can find the right route.
+        bases.addAll(fallbackBases)
         return bases.toList()
     }
 
