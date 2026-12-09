@@ -16,6 +16,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.net.UnknownHostException
 import java.net.SocketTimeoutException
@@ -216,7 +217,66 @@ class XtreamIPTVProvider : MainAPI() {
 
 
     private fun manualM3uLookupUrl(channel: XtreamM3uChannel): String {
-        return "https://m3u.neoncs.invalid/channel/" + channel.id
+        return mainUrl.trimEnd('/') + "/m3u/" + Uri.encode(channel.id)
+    }
+
+    private fun fallbackM3uResponse(profile: XtreamProfile, entry: XtreamM3uEntry): LiveSearchResponse {
+        val id = UUID.randomUUID().toString().replace("-", "")
+        val lookupUrl = mainUrl.trimEnd('/') + "/m3u/" + id
+        val poster = entry.logo.takeIf {
+            it.startsWith("http://", true) || it.startsWith("https://", true)
+        } ?: fallbackPosterUrl(entry.name, entry.group)
+        val path = runCatching { URI(entry.url).path.orEmpty() }.getOrDefault("")
+        val extension = path.substringAfterLast('.', "ts")
+            .lowercase(Locale.ROOT)
+            .takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) } ?: "ts"
+        routeCache[lookupUrl] = Route(
+            profileId = profile.id,
+            kind = "m3u",
+            id = id,
+            extension = extension,
+            title = entry.name,
+            poster = poster,
+            directSource = entry.url
+        )
+        return newLiveSearchResponse(entry.name, lookupUrl, TvType.Live) {
+            posterUrl = poster
+        }
+    }
+
+    private suspend fun fetchM3uFallback(profile: XtreamProfile): List<XtreamM3uEntry> {
+        val profileKey = apiBaseCacheKey(profile)
+        val bases = linkedSetOf<String>()
+        apiBaseCache[profileKey]?.let(bases::add)
+        bases.addAll(XtreamApiCompat.apiBaseCandidates(profile.server))
+
+        for (base in bases) {
+            for (output in listOf("ts", "m3u8")) {
+                val query = "username=${enc(profile.username)}&password=${enc(profile.password)}" +
+                    "&type=m3u_plus&output=" + output
+                val url = base.trimEnd('/') + "/get.php?" + query
+                val response = runCatching {
+                    app.get(
+                        url,
+                        headers = mapOf(
+                            "User-Agent" to userAgent,
+                            "Accept" to "application/x-mpegURL, application/vnd.apple.mpegurl, */*",
+                            "Referer" to base.trimEnd('/') + "/"
+                        ),
+                        timeout = 30
+                    )
+                }.getOrNull() ?: continue
+                if (response.code !in 200..299) continue
+                val body = response.text.removePrefix("\uFEFF").trim()
+                if (body.length > 12_000_000 || !body.startsWith("#EXTM3U", true)) continue
+                val entries = XtreamApiCompat.parseM3u(body)
+                if (entries.isNotEmpty()) {
+                    apiBaseCache[profileKey] = base
+                    return entries
+                }
+            }
+        }
+        return emptyList()
     }
 
     private fun createManualM3uResponse(channel: XtreamM3uChannel): LiveSearchResponse {
