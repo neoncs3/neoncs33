@@ -3,6 +3,8 @@ package com.neoncs3.xtreamiptv
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import java.net.URL
+import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.util.Locale
 
@@ -72,6 +74,67 @@ internal object XtreamApiCompat {
             URLEncoder.encode(key, "UTF-8") + "=" + URLEncoder.encode(value, "UTF-8")
         }
         return base.trimEnd('/') + "/player_api.php?" + query
+    }
+
+    /** Blocking counterpart used by profile/settings screens running on worker threads. */
+    fun requestApiText(
+        server: String,
+        username: String,
+        password: String,
+        action: String? = null,
+        extra: Map<String, String> = emptyMap(),
+        connectTimeoutMs: Int = 10000,
+        readTimeoutMs: Int = 15000
+    ): String {
+        var lastCode = 0
+        var sawNonJson = false
+        for (base in apiBaseCandidates(server)) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(apiUrl(base, username, password, action, extra))
+                    .openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = connectTimeoutMs
+                    readTimeout = readTimeoutMs
+                    instanceFollowRedirects = true
+                    useCaches = false
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+                    )
+                    setRequestProperty("Accept", "application/json, text/plain, */*")
+                    setRequestProperty("Referer", base.trimEnd('/') + "/")
+                }
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    lastCode = code
+                    continue
+                }
+                val declaredSize = connection.getHeaderFieldLong("Content-Length", -1L)
+                if (declaredSize > 12L * 1024L * 1024L) {
+                    throw IllegalStateException("Xtream API yanıtı 12 MB sınırını aşıyor.")
+                }
+                val body = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                if (body.length > 12 * 1024 * 1024) {
+                    throw IllegalStateException("Xtream API yanıtı 12 MB sınırını aşıyor.")
+                }
+                if (!isJsonPayload(body)) {
+                    sawNonJson = true
+                    continue
+                }
+                return body.removePrefix("\uFEFF").trim()
+            } catch (error: Exception) {
+                if (error is IllegalStateException && error.message?.contains("12 MB") == true) throw error
+            } finally {
+                connection?.disconnect()
+            }
+        }
+        when (lastCode) {
+            401, 403 -> throw IllegalStateException("Xtream sunucusu erişimi reddetti (HTTP $lastCode). Hesap veya IP iznini kontrol et.")
+            404 -> throw IllegalStateException("player_api.php denenen API yollarında bulunamadı (HTTP 404).")
+        }
+        if (sawNonJson) throw IllegalStateException("Xtream sunucusu API yerine HTML veya JSON olmayan yanıt döndürdü.")
+        throw IllegalStateException("Xtream API adresine bağlanılamadı veya zaman aşımına uğradı.")
     }
 
     fun isJsonPayload(raw: String): Boolean {
