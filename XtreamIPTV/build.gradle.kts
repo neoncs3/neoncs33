@@ -1,4 +1,4 @@
-version = 42
+version = 43
 
 cloudstream {
     description = "Xtream Codes IPTV - çoklu hesap profilleri ve canlı TV"
@@ -12,4 +12,9 @@ android {
     buildFeatures {
         buildConfig = true
     }
+}
+
+
+dependencies {
+    implementation("com.google.zxing:core:3.5.3")
 }

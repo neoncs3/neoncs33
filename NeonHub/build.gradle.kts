@@ -1,4 +1,4 @@
-version = 70
+version = 71
 cloudstream {
     description = "NeonHub — neoncs3 sağlayıcılarının tek eklentide birleştirilmiş sürümü"
     authors = listOf("neoncs3")
@@ -149,4 +149,9 @@ android {
             java.srcDir(mergedProviderSources)
         }
     }
+}
+
+
+dependencies {
+    implementation("com.google.zxing:core:3.5.3")
 }
