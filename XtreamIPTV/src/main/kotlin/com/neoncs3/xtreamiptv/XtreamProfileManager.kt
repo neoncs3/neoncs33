@@ -1231,6 +1231,11 @@ internal object XtreamProfileSettings {
             showBackupRestore(context)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
 
+        body.addView(menuCard(context, "LAN", "Telefon → TV Aktarımı", "Aynı Wi-Fi üzerinden tek kodla şifreli IPTV profil aktar", P.GOLD) {
+            dialog?.dismiss()
+            XtreamLanPairing.show(context)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
+
         body.addView(menuCard(context, "KİLİT", "Neon Secure Sync", "PIN koruması ve cihazlar arası şifreli eşitleme", P.MINT) {
             dialog?.dismiss()
             XtreamSecureSync.showSettings(context)
@@ -1314,7 +1319,8 @@ internal object XtreamProfileSettings {
             .setTitle("IPTV Yedekleme")
             .setAdapter(tvListAdapter(context, listOf(
                 "Yedek oluştur • Panoya kopyala",
-                "Yedekten geri yükle • Panodan al"
+                "Yedekten geri yükle • Panodan al",
+                "Telefonla TV'ye gönder • Şifreli yedek"
             ))) { _, index ->
                 when (index) {
                     0 -> {
@@ -1341,9 +1347,38 @@ internal object XtreamProfileSettings {
                             .show()
                     }
                     1 -> restoreBackupFromClipboard(context)
+                    2 -> preparePhoneTransferBackup(context)
                 }
             }
             .setNegativeButton("Geri") { _, _ -> show(context) }
+            .show()
+    }
+
+    private fun preparePhoneTransferBackup(context: Context) {
+        val pinInput = EditText(context).apply {
+            hint = "TV ekranındaki 14 rakamlı kod"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(android.text.InputFilter.LengthFilter(14))
+            textSize = 18f
+            setSingleLine(true)
+            setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
+            tvFocus(context, this, "#101D2B", "#607A95", 10, P.TEXT)
+        }
+        AlertDialog.Builder(context)
+            .setTitle("TV aktarım kodu")
+            .setMessage("TV'de Telefon → TV Aktarımı'nı başlat. Ekrandaki 14 rakamlı tek kullanımlık kodu buraya gir. Yedek AES-GCM ile şifrelenecek ve panoya kopyalanacak. Sonra telefonda tarayıcıdan TV adresini açıp yapıştır.")
+            .setView(pinInput)
+            .setPositiveButton("Şifreli yedeği kopyala") { _, _ ->
+                try {
+                    val encrypted = XtreamLanPairing.createEncryptedBackup(context, pinInput.text.toString())
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Neon Xtream şifreli aktarım yedeği", encrypted))
+                    Toast.makeText(context, "Şifreli yedek panoya kopyalandı. Şimdi telefon tarayıcısında TV adresini açıp yedeği yapıştır.", Toast.LENGTH_LONG).show()
+                } catch (error: Exception) {
+                    Toast.makeText(context, error.message ?: "Şifreli yedek oluşturulamadı.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Vazgeç", null)
             .show()
     }
 
