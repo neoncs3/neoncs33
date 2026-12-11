@@ -258,13 +258,13 @@ internal object XtreamSecureSync {
             val result = runCatching {
                 val tokens = authenticate(context, config, password)
                 if (upload) {
-                    uploadVault(context, config, tokens)
-                    "Şifreli IPTV profilleri buluta gönderildi."
+                    val summary = uploadVault(context, config, tokens)
+                    "Buluta gönderildi: ${summary.profileCount} IPTV profili, ${summary.playlistCount} M3U listesi ve ${summary.channelCount} kanal."
                 } else {
                     val remote = readVault(config, tokens)
                         ?: throw IllegalStateException("Bulutta kayıt yok. Önce profillerin bulunduğu telefondan 'Buluta Gönder' işlemini yap.")
-                    downloadVault(context, config, remote)
-                    "IPTV profilleri, M3U listeleri ve kategori ayarları alındı."
+                    val summary = downloadVault(context, config, remote)
+                    "Buluttan alındı: ${summary.profileCount} IPTV profili, ${summary.playlistCount} M3U listesi ve ${summary.channelCount} kanal."
                 }
             }
             main.post {
@@ -324,8 +324,14 @@ internal object XtreamSecureSync {
         return tokens
     }
 
-    private fun uploadVault(context: Context, config: Config, tokens: Tokens) {
+    private fun uploadVault(context: Context, config: Config, tokens: Tokens): XtreamBackupStore.Summary {
         val backup = XtreamBackupStore.create(context)
+        val summary = XtreamBackupStore.inspect(backup)
+        if (summary.profileCount + summary.playlistCount + summary.channelCount == 0) {
+            throw IllegalStateException(
+                "Yerel IPTV yedeği boş görünüyor. Güvenlik için Firebase'deki mevcut yedek değiştirilmedi."
+            )
+        }
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = encrypt(backup.toByteArray(StandardCharsets.UTF_8), config.passphrase, salt, iv)
@@ -340,6 +346,7 @@ internal object XtreamSecureSync {
         if (result.first !in 200..299) throw firebaseError(result.second, result.first)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(LAST_SYNC_KEY, stamp).putLong(LOCAL_MODIFIED_KEY, 0L).apply()
+        return summary
     }
 
     private fun readVault(config: Config, tokens: Tokens): Vault? {
@@ -359,13 +366,19 @@ internal object XtreamSecureSync {
         return Vault(payload, salt, iv, field("updatedAt").toLongOrNull() ?: 0L)
     }
 
-    private fun downloadVault(context: Context, config: Config, vault: Vault) {
+    private fun downloadVault(context: Context, config: Config, vault: Vault): XtreamBackupStore.Summary {
         val plain = decrypt(unb64(vault.payload), config.passphrase, unb64(vault.salt), unb64(vault.iv))
             .toString(StandardCharsets.UTF_8)
-        XtreamBackupStore.inspect(plain)
+        val summary = XtreamBackupStore.inspect(plain)
+        if (summary.profileCount + summary.playlistCount + summary.channelCount == 0) {
+            throw IllegalStateException(
+                "Firebase'deki yedek boş: profil, M3U listesi veya kanal bulunamadı. Cihazdaki kayıtlar korunmak için geri yüklenmedi."
+            )
+        }
         XtreamBackupStore.restore(context, plain)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(LAST_SYNC_KEY, vault.updatedAt).putLong(LOCAL_MODIFIED_KEY, 0L).apply()
+        return summary
     }
 
     private fun documentUrl(config: Config, uid: String): String =
