@@ -13,6 +13,7 @@ import android.os.Looper
 import android.text.InputType
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.CheckBox
@@ -950,6 +951,39 @@ internal object XtreamProfileSettings {
             setColor(col(bg))
             setStroke(dp(c, 1), col(border))
         }
+
+    /**
+     * Clear Android TV / D-pad focus ring for every actionable row, button and field.
+     * The 3dp gold outline plus brighter fill is intentionally much stronger than
+     * the normal card border, so the currently selected item is obvious at a distance.
+     */
+    private fun tvFocus(
+        c: Context,
+        view: View,
+        normalFill: String = P.CARD,
+        normalBorder: String = P.BORDER,
+        radius: Int = 12,
+        normalText: String? = null,
+        focusedText: String = "#FFF2D2"
+    ) {
+        view.isFocusable = true
+        fun paint(focused: Boolean) {
+            val border = if (focused) P.GOLD else normalBorder
+            view.background = panel(
+                c,
+                if (focused) "#304A63" else normalFill,
+                border,
+                radius
+            ).apply {
+                setStroke(dp(c, if (focused) 3 else 1), col(border))
+            }
+            if (view is TextView && normalText != null) {
+                view.setTextColor(col(if (focused) focusedText else normalText))
+            }
+        }
+        view.setOnFocusChangeListener { _, focused -> paint(focused) }
+        paint(view.hasFocus())
+    }
     private fun txt(c: Context, value: String, size: Float, tint: String = P.TEXT, bold: Boolean = false) =
         TextView(c).apply {
             text = value
@@ -977,12 +1011,8 @@ internal object XtreamProfileSettings {
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(c, 13), dp(c, 12), dp(c, 13), dp(c, 12))
             background = panel(c)
-            isFocusable = true
             isClickable = true
-            setOnFocusChangeListener { _, focused ->
-                background = panel(c, if (focused) "#1D3248" else P.CARD,
-                    if (focused) P.MINT else P.BORDER)
-            }
+            tvFocus(c, this, P.CARD, P.BORDER, 14)
             setOnClickListener { click() }
         }
         row.addView(txt(c, marker, 12f, "#101C29", true).apply {
@@ -1004,12 +1034,8 @@ internal object XtreamProfileSettings {
             gravity = android.view.Gravity.CENTER
             setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9))
             background = panel(c, P.ALT, accent, 12)
-            isFocusable = true
             isClickable = true
-            setOnFocusChangeListener { _, focused ->
-                background = panel(c, if (focused) "#263B51" else P.ALT,
-                    if (focused) P.MINT else accent, 12)
-            }
+            tvFocus(c, this, P.ALT, accent, 12, accent)
             setOnClickListener { click() }
         }
     private fun field(c: Context, parent: LinearLayout, caption: String, hint: String, value: String, type: Int): EditText {
@@ -1027,6 +1053,7 @@ internal object XtreamProfileSettings {
             setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12))
             minHeight = dp(c, 48)
             background = panel(c, P.ALT, P.BORDER, 12)
+            tvFocus(c, this, P.ALT, P.BORDER, 12, P.TEXT, P.TEXT)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(c, 5) }
@@ -1039,9 +1066,18 @@ internal object XtreamProfileSettings {
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         val m = c.resources.displayMetrics
         dialog.window?.setLayout((m.widthPixels * .94f).toInt().coerceAtMost(dp(c, 760)), (m.heightPixels * .9f).toInt())
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(col(P.GOLD))
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(col(P.MUTED))
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(col(P.MINT))
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            setTextColor(col(P.GOLD))
+            tvFocus(c, this, "#263B51", "#7D91A8", 10, P.GOLD)
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+            setTextColor(col(P.MUTED))
+            tvFocus(c, this, "#263B51", "#7D91A8", 10, P.MUTED)
+        }
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
+            setTextColor(col(P.MINT))
+            tvFocus(c, this, "#263B51", "#7D91A8", 10, P.MINT)
+        }
     }
 
     private var pinUnlockedThisSession = false
@@ -1116,12 +1152,13 @@ internal object XtreamProfileSettings {
                 setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
                 background = panel(context, if (isActive) "#142C38" else P.CARD,
                     if (isActive) "#36796F" else P.BORDER, 15)
-                isFocusable = true
                 isClickable = true
-                setOnFocusChangeListener { _, focused ->
-                    background = panel(context, if (focused || isActive) "#193747" else P.CARD,
-                        if (focused) P.GOLD else if (isActive) "#36796F" else P.BORDER, 15)
-                }
+                tvFocus(
+                    context, this,
+                    if (isActive) "#142C38" else P.CARD,
+                    if (isActive) "#36796F" else P.BORDER,
+                    15
+                )
                 setOnClickListener {
                     dialog?.dismiss()
                     showProfileActions(context, profile)
@@ -1535,7 +1572,7 @@ internal object XtreamProfileSettings {
                 isFocusable = true
                 minHeight = px(48)
                 setTextColor(Color.parseColor("#10231F"))
-                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#55D6BE"))
+                tvFocus(context, this, "#24584F", "#55D6BE", 12, "#10231F")
                 setOnClickListener {
                     checkboxes.forEach { it.isChecked = true }
                     Toast.makeText(
@@ -1551,7 +1588,7 @@ internal object XtreamProfileSettings {
                 isFocusable = true
                 minHeight = px(48)
                 setTextColor(Color.WHITE)
-                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#A94442"))
+                tvFocus(context, this, "#512E36", "#E47A78", 12, "#FFFFFF")
                 setOnClickListener {
                     checkboxes.forEach { it.isChecked = false }
                     Toast.makeText(
@@ -1590,6 +1627,7 @@ internal object XtreamProfileSettings {
                     isFocusable = true
                     isClickable = true
                     buttonTintList = ColorStateList.valueOf(Color.parseColor("#F4BF54"))
+                    tvFocus(context, this, "#172536", "#60778F", 10)
                     minWidth = px(48)
                     minHeight = px(48)
                     contentDescription = entry.value
@@ -1608,11 +1646,9 @@ internal object XtreamProfileSettings {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     setPadding(px(10), px(3), px(8), px(3))
-                    setBackgroundColor(
-                        if (index % 2 == 0) Color.parseColor("#1A2532")
-                        else Color.parseColor("#202C3A")
-                    )
-                    isFocusable = true
+                    val rowFill = if (index % 2 == 0) "#1A2532" else "#202C3A"
+                    background = panel(context, rowFill, "#3A5068", 11)
+                    tvFocus(context, this, rowFill, "#3A5068", 11)
                     isClickable = true
                     contentDescription = entry.value
                     setOnClickListener { checkbox.isChecked = !checkbox.isChecked }
