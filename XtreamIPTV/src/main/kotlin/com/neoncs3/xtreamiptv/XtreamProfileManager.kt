@@ -984,6 +984,24 @@ internal object XtreamProfileSettings {
         view.setOnFocusChangeListener { _, focused -> paint(focused) }
         paint(view.hasFocus())
     }
+    private fun tvListAdapter(c: Context, values: List<String>): android.widget.ArrayAdapter<String> =
+        object : android.widget.ArrayAdapter<String>(c, android.R.layout.simple_list_item_1, values) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val item = (convertView as? TextView) ?: TextView(c)
+                item.text = getItem(position).orEmpty()
+                item.textSize = 15f
+                item.gravity = android.view.Gravity.CENTER_VERTICAL
+                item.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12))
+                item.minHeight = dp(c, 56)
+                tvFocus(c, item, "#172536", "#3E566F", 10, P.TEXT)
+                item.layoutParams = android.widget.AbsListView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                return item
+            }
+        }
+
     private fun txt(c: Context, value: String, size: Float, tint: String = P.TEXT, bold: Boolean = false) =
         TextView(c).apply {
             text = value
@@ -1294,12 +1312,10 @@ internal object XtreamProfileSettings {
     private fun showBackupRestore(context: Context) {
         AlertDialog.Builder(context)
             .setTitle("IPTV Yedekleme")
-            .setItems(
-                arrayOf(
-                    "Yedek oluştur • Panoya kopyala",
-                    "Yedekten geri yükle • Panodan al"
-                )
-            ) { _, index ->
+            .setAdapter(tvListAdapter(context, listOf(
+                "Yedek oluştur • Panoya kopyala",
+                "Yedekten geri yükle • Panodan al"
+            ))) { _, index ->
                 when (index) {
                     0 -> {
                         AlertDialog.Builder(context)
@@ -2346,7 +2362,7 @@ internal object XtreamProfileSettings {
 
         AlertDialog.Builder(context)
             .setTitle("Kendi M3U Listem • ${channels.size} kanal")
-            .setItems(labels) { _, index ->
+            .setAdapter(tvListAdapter(context, labels.toList())) { _, index ->
                 channels.getOrNull(index)?.let { showM3uChannelActions(context, it) }
             }
             .setPositiveButton("Kanal Ekle") { _, _ ->
@@ -2364,14 +2380,12 @@ internal object XtreamProfileSettings {
     private fun showM3uImportExport(context: Context) {
         AlertDialog.Builder(context)
             .setTitle("M3U Liste İşlemleri")
-            .setItems(
-                arrayOf(
-                    "Kayıtlı M3U listelerini yönet",
-                    "İnternet adresinden yeni liste ekle",
-                    "Panodan M3U içe aktar",
-                    "M3U listesini panoya kopyala"
-                )
-            ) { _, index ->
+            .setAdapter(tvListAdapter(context, listOf(
+                "Kayıtlı M3U listelerini yönet",
+                "İnternet adresinden yeni liste ekle",
+                "Panodan M3U içe aktar",
+                "M3U listesini panoya kopyala"
+            ))) { _, index ->
                 when (index) {
                     0 -> showM3uLists(context)
                     1 -> showM3uPlaylistEditor(context, null)
@@ -2427,7 +2441,7 @@ internal object XtreamProfileSettings {
 
         AlertDialog.Builder(context)
             .setTitle("Kayıtlı M3U Listeleri • ${playlists.size}")
-            .setItems(labels) { _, index ->
+            .setAdapter(tvListAdapter(context, labels.toList())) { _, index ->
                 playlists.getOrNull(index)?.let { showM3uPlaylistActions(context, it) }
             }
             .setPositiveButton("Yeni Liste") { _, _ -> showM3uPlaylistEditor(context, null) }
@@ -2450,7 +2464,7 @@ internal object XtreamProfileSettings {
                     "Kanallar: ${playlist.channelCount}\n" +
                     "Son güncelleme: $lastSync"
             )
-            .setItems(arrayOf("Şimdi güncelle", "Liste adını / adresini düzenle", "Listeyi sil")) { _, index ->
+            .setAdapter(tvListAdapter(context, listOf("Şimdi güncelle", "Liste adını / adresini düzenle", "Listeyi sil"))) { _, index ->
                 when (index) {
                     0 -> syncM3uPlaylist(context, playlist)
                     1 -> showM3uPlaylistEditor(context, playlist)
@@ -2732,7 +2746,7 @@ internal object XtreamProfileSettings {
     private fun showM3uChannelActions(context: Context, channel: XtreamM3uChannel) {
         AlertDialog.Builder(context)
             .setTitle(channel.name)
-            .setItems(arrayOf("Yayın URL'sini kontrol et", "Düzenle", "Sil")) { _, index ->
+            .setAdapter(tvListAdapter(context, listOf("Yayın URL'sini kontrol et", "Düzenle", "Sil"))) { _, index ->
                 when (index) {
                     0 -> testManualM3uChannel(context, channel)
                     1 -> showM3uEditor(context, channel)
