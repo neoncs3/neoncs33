@@ -60,6 +60,47 @@ internal object XtreamSecureSync {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putLong(LOCAL_MODIFIED_KEY, System.currentTimeMillis()).apply()
     }
+    private const val LOCAL_VALUE_PREFIX = "NEONSEC1:"
+
+    /**
+     * Migrate plaintext profile/M3U values to Android Keystore-backed AES-GCM
+     * the first time they are read. Old app data remains readable during upgrade.
+     */
+    fun readProtectedPreference(context: Context, prefsName: String, key: String, defaultValue: String): String {
+        val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        val stored = prefs.getString(key, null) ?: return defaultValue
+        if (!stored.startsWith(LOCAL_VALUE_PREFIX)) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                runCatching { protectLocalValue(context, stored) }.onSuccess { protected ->
+                    prefs.edit().putString(key, protected).apply()
+                }
+            }
+            return stored
+        }
+        val packed = unb64(stored.removePrefix(LOCAL_VALUE_PREFIX))
+        if (packed.size < 13) throw IllegalStateException("Yerel IPTV kaydı bozuk; mevcut kayıt korunuyor.")
+        val plain = Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.DECRYPT_MODE, localKey(), GCMParameterSpec(128, packed.copyOfRange(0, 12)))
+            doFinal(packed.copyOfRange(12, packed.size))
+        }
+        return String(plain, StandardCharsets.UTF_8)
+    }
+
+    fun writeProtectedPreference(context: Context, prefsName: String, key: String, value: String) {
+        val stored = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { protectLocalValue(context, value) }.getOrDefault(value)
+        } else value
+        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            .edit().putString(key, stored).apply()
+    }
+
+    private fun protectLocalValue(context: Context, value: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, localKey())
+        val packed = cipher.iv + cipher.doFinal(value.toByteArray(StandardCharsets.UTF_8))
+        return LOCAL_VALUE_PREFIX + b64(packed)
+    }
+
 
     fun requirePin(context: Context, onUnlocked: () -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {

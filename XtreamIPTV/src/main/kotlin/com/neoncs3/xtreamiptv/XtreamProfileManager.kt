@@ -62,7 +62,7 @@ internal object XtreamProfileStore {
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun all(context: Context): List<XtreamProfile> {
-        val raw = prefs(context).getString(PROFILES_KEY, "[]") ?: "[]"
+        val raw = XtreamSecureSync.readProtectedPreference(context, PREFS, PROFILES_KEY, "[]")
         return runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -105,12 +105,13 @@ internal object XtreamProfileStore {
                     .put("epg_url", profile.epgUrl)
             )
         }
-        prefs(context).edit().putString(PROFILES_KEY, array.toString()).apply()
+        XtreamSecureSync.writeProtectedPreference(context, PREFS, PROFILES_KEY, array.toString())
         XtreamSecureSync.markLocalChanged(context)
     }
 
     fun setActive(context: Context, id: String) {
         prefs(context).edit().putString(ACTIVE_KEY, id).apply()
+        XtreamSecureSync.markLocalChanged(context)
     }
 
     fun delete(context: Context, id: String) {
@@ -280,7 +281,7 @@ internal object XtreamM3uPlaylistStore {
     fun all(context: Context): List<XtreamM3uPlaylist> {
         val raw = context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(PLAYLISTS_KEY, "[]") ?: "[]"
+            .let { XtreamSecureSync.readProtectedPreference(context, PREFS, PLAYLISTS_KEY, "[]") }
         return runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -322,8 +323,7 @@ internal object XtreamM3uPlaylistStore {
         context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(PLAYLISTS_KEY, array.toString())
-            .apply()
+            .apply { XtreamSecureSync.writeProtectedPreference(context, PREFS, PLAYLISTS_KEY, array.toString()) }
         XtreamSecureSync.markLocalChanged(context)
     }
 
@@ -353,7 +353,7 @@ internal object XtreamM3uStore {
     fun all(context: Context): List<XtreamM3uChannel> {
         val raw = context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(CHANNELS_KEY, "[]") ?: "[]"
+            .let { XtreamSecureSync.readProtectedPreference(context, PREFS, CHANNELS_KEY, "[]") }
         return runCatching {
             val array = JSONArray(raw)
             buildList {
@@ -396,8 +396,7 @@ internal object XtreamM3uStore {
         context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putString(CHANNELS_KEY, array.toString())
-            .apply()
+            .apply { XtreamSecureSync.writeProtectedPreference(context, PREFS, CHANNELS_KEY, array.toString()) }
         XtreamSecureSync.markLocalChanged(context)
     }
 
