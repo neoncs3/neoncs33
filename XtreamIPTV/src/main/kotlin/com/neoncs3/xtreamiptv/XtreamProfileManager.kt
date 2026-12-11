@@ -106,6 +106,7 @@ internal object XtreamProfileStore {
             )
         }
         prefs(context).edit().putString(PROFILES_KEY, array.toString()).apply()
+        XtreamSecureSync.markLocalChanged(context)
     }
 
     fun setActive(context: Context, id: String) {
@@ -323,6 +324,7 @@ internal object XtreamM3uPlaylistStore {
             .edit()
             .putString(PLAYLISTS_KEY, array.toString())
             .apply()
+        XtreamSecureSync.markLocalChanged(context)
     }
 
     fun upsert(context: Context, playlist: XtreamM3uPlaylist) {
@@ -396,6 +398,7 @@ internal object XtreamM3uStore {
             .edit()
             .putString(CHANNELS_KEY, array.toString())
             .apply()
+        XtreamSecureSync.markLocalChanged(context)
     }
 
     fun upsert(context: Context, channel: XtreamM3uChannel) {
@@ -618,6 +621,7 @@ internal object XtreamHomeCategoryStore {
             .edit()
             .putStringSet(HIDDEN_KEY, HashSet(keys))
             .apply()
+        XtreamSecureSync.markLocalChanged(context)
     }
 
     /**
@@ -1038,7 +1042,21 @@ internal object XtreamProfileSettings {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(col(P.MINT))
     }
 
+    private var pinUnlockedThisSession = false
+
     fun show(context: Context) {
+        if (pinUnlockedThisSession) {
+            showDashboard(context)
+            return
+        }
+        XtreamSecureSync.requirePin(context) {
+            pinUnlockedThisSession = true
+            showDashboard(context)
+        }
+    }
+
+    private fun showDashboard(context: Context) {
+        XtreamSecureSync.autoSyncOnOpen(context)
         val profiles = XtreamProfileStore.all(context)
         val active = XtreamProfileStore.active(context)
         var dialog: AlertDialog? = null
@@ -1154,6 +1172,11 @@ internal object XtreamProfileSettings {
         body.addView(menuCard(context, "YDK", "Yedekleme / Geri Yükleme", "Profil ve kategori tercihlerini koru", "#9DAFEF") {
             dialog?.dismiss()
             showBackupRestore(context)
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
+
+        body.addView(menuCard(context, "KİLİT", "Neon Secure Sync", "PIN koruması ve cihazlar arası şifreli eşitleme", P.MINT) {
+            dialog?.dismiss()
+            XtreamSecureSync.showSettings(context)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
         body.addView(menuCard(context, "TEST", "Akıllı Kanal Kontrolü", "Yayınları ve eksik logoları kontrol et", "#E69C77") {
             dialog?.dismiss()
