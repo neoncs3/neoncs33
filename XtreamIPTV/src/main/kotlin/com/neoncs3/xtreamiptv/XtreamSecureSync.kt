@@ -2,12 +2,14 @@ package com.neoncs3.xtreamiptv
 
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.EditText
@@ -56,6 +58,30 @@ internal object XtreamSecureSync {
     private var failures = 0
     private var blockedUntil = 0L
     private var pendingAutoSync: Runnable? = null
+
+    /** High-contrast focus border for Android TV remote navigation. */
+    private fun tvFocusFrame(
+        context: Context,
+        view: View,
+        normalFill: Int = 0xFF172536.toInt(),
+        normalBorder: Int = 0xFF526A83.toInt()
+    ) {
+        view.isFocusable = true
+        fun draw(focused: Boolean) {
+            val border = if (focused) 0xFFF1B95A.toInt() else normalBorder
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * context.resources.displayMetrics.density
+                setColor(if (focused) 0xFF304A63.toInt() else normalFill)
+                setStroke(
+                    (context.resources.displayMetrics.density * if (focused) 3 else 1).toInt(),
+                    border
+                )
+            }
+        }
+        view.setOnFocusChangeListener { _, focused -> draw(focused) }
+        draw(view.hasFocus())
+    }
 
     fun markLocalChanged(context: Context) {
         val app = context.applicationContext
@@ -213,6 +239,7 @@ internal object XtreamSecureSync {
             text = "Ayarlar açıldığında otomatik eşitle"
             setTextColor(0xFFEAF1F8.toInt())
             isChecked = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(AUTO_SYNC_KEY, false)
+            tvFocusFrame(context, this, 0xFF172536.toInt(), 0xFF60778F.toInt())
         }
         box.addView(auto)
         box.addView(label(context, "Firebase'de Email/Password girişini aç, Cloud Firestore oluştur ve güvenlik kurallarını sadece oturum açan kullanıcının kendi UID kaydına izin verecek şekilde ayarla."))
@@ -221,6 +248,15 @@ internal object XtreamSecureSync {
             .setNegativeButton("Kapat", null).setNeutralButton("Buluttan Al", null)
             .setPositiveButton("Buluta Gönder", null).create()
         dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.let {
+                tvFocusFrame(context, it, 0xFF263B51.toInt(), 0xFF7D91A8.toInt())
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.let {
+                tvFocusFrame(context, it, 0xFF263B51.toInt(), 0xFF7D91A8.toInt())
+            }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.let {
+                tvFocusFrame(context, it, 0xFF263B51.toInt(), 0xFF7D91A8.toInt())
+            }
             fun execute(upload: Boolean) {
                 val projectId = project.text.toString().trim()
                 val key = apiKey.text.toString().trim()
@@ -525,6 +561,7 @@ internal object XtreamSecureSync {
         inputType = if (secret) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             else android.text.InputType.TYPE_CLASS_TEXT
         backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF55D6BE.toInt())
+        tvFocusFrame(context, this, 0xFF1A2B40.toInt(), 0xFF60778F.toInt())
         layoutParams = LinearLayout.LayoutParams(-1, dp(context, 48)).apply { bottomMargin = dp(context, 5) }
     }
     private fun dp(context: Context, value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
