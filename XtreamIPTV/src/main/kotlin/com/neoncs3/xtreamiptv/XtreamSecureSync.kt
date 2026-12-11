@@ -55,10 +55,18 @@ internal object XtreamSecureSync {
     private val main = Handler(Looper.getMainLooper())
     private var failures = 0
     private var blockedUntil = 0L
+    private var pendingAutoSync: Runnable? = null
 
     fun markLocalChanged(context: Context) {
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putLong(LOCAL_MODIFIED_KEY, System.currentTimeMillis()).apply()
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putLong(LOCAL_MODIFIED_KEY, System.currentTimeMillis()).apply()
+        if (prefs.getBoolean(AUTO_SYNC_KEY, false)) {
+            pendingAutoSync?.let { main.removeCallbacks(it) }
+            val task = Runnable { autoSyncOnOpen(app) }
+            pendingAutoSync = task
+            main.postDelayed(task, 2_500L)
+        }
     }
     private const val LOCAL_VALUE_PREFIX = "NEONSEC1:"
 
