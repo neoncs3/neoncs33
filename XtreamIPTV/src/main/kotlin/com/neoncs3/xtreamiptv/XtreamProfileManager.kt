@@ -1694,6 +1694,7 @@ internal object XtreamProfileSettings {
             dialog.setOnShowListener {
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
                     setTextColor(Color.parseColor("#F4BF54"))
+                    tvFocus(context, this, "#263B51", "#7D91A8", 10, "#F4BF54")
                     setOnClickListener {
                         val currentKeys = keys.toSet()
                         val hidden = hiddenBefore.filterNot { it in currentKeys }.toMutableSet()
@@ -1709,8 +1710,10 @@ internal object XtreamProfileSettings {
                         dialog.dismiss()
                     }
                 }
-                dialog.getButton(AlertDialog.BUTTON_NEGATIVE)
-                    .setTextColor(Color.parseColor("#A8B3C5"))
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).apply {
+                    setTextColor(Color.parseColor("#A8B3C5"))
+                    tvFocus(context, this, "#263B51", "#7D91A8", 10, "#A8B3C5")
+                }
             }
             dialog.show()
             val metrics = context.resources.displayMetrics
