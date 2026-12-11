@@ -729,15 +729,18 @@ internal object XtreamBackupStore {
         val values = context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .all
-        val profiles = runCatching {
-            JSONArray(values["profiles"] as? String ?: "[]")
-        }.getOrDefault(JSONArray())
-        val channels = runCatching {
-            JSONArray(values["manual_m3u_channels"] as? String ?: "[]")
-        }.getOrDefault(JSONArray())
-        val playlists = runCatching {
-            JSONArray(values["m3u_playlists"] as? String ?: "[]")
-        }.getOrDefault(JSONArray())
+        fun protectedArray(key: String): JSONArray {
+            val raw = XtreamSecureSync.readProtectedPreference(context, PREFS, key, "[]")
+            return runCatching { JSONArray(raw) }.getOrElse {
+                throw IllegalStateException("IPTV yedeği hazırlanamadı: $key kaydı okunamadı.", it)
+            }
+        }
+        // Profiles and M3U records are stored encrypted with Android Keystore.
+        // Read them through the protected-preference layer; parsing .all directly
+        // would treat the ciphertext marker as JSON and silently create empty arrays.
+        val profiles = protectedArray("profiles")
+        val channels = protectedArray("manual_m3u_channels")
+        val playlists = protectedArray("m3u_playlists")
         val hidden = (values["hidden_home_categories"] as? Set<*>)
             ?.mapNotNull { it as? String }
             ?: emptyList()
