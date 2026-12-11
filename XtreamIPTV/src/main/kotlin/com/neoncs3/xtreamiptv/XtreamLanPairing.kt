@@ -361,7 +361,15 @@ internal object XtreamLanPairing {
     private fun decryptBackup(envelopeText: String, pinInput: String): String {
         require(envelopeText.length <= MAX_UPLOAD_BYTES) { "Şifreli yedek dosyası çok büyük." }
         val pin = normalizePin(pinInput)
-        val envelope = JSONObject(envelopeText)
+        val trimmedEnvelope = envelopeText.trim()
+        require(trimmedEnvelope.startsWith("{")) {
+            "Bu alana 14 haneli TV kodunu değil, telefonda oluşturulan uzun ŞİFRELİ YEDEK metnini yapıştır. TV kodu CloudStream uygulamasındaki alana girilir."
+        }
+        val envelope = try {
+            JSONObject(trimmedEnvelope)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("Şifreli yedek metni okunamadı. Telefonda kodu CloudStream'e girip oluşturulan metni yeniden kopyala.")
+        }
         require(envelope.optString("format") == ENVELOPE_FORMAT && envelope.optInt("version") == 1) {
             "Bu dosya Neon Xtream şifreli aktarım yedeği değil."
         }
@@ -490,8 +498,8 @@ button.secondary{background:#294158;color:#fff}button:disabled{opacity:.55}
 <body>
 <main>
 <h1>Telefon yedeğini TV'ye gönder</h1>
-<p>Önce telefondaki CloudStream uygulamasında <b>XtreamIPTV → Yedekleme / Geri Yükleme → Telefonla TV'ye gönder • Şifreli yedek</b> seçeneğini aç. TV'de görünen 14 rakamlı kodu gir; şifreli yedek panoya kopyalanır.</p>
-<p>Aşağıdaki alana basılı tutup <b>Yapıştır</b> seçeneğini kullan. Ardından Gönder'e dokun.</p>
+<p><b>1.</b> Önce telefondaki CloudStream uygulamasında <b>XtreamIPTV → Yedekleme / Geri Yükleme → Telefonla TV'ye gönder • Şifreli yedek</b> seçeneğini aç. TV'deki 14 rakamlı kodu <b>CloudStream içindeki kutuya</b> yaz. Şifreli yedek otomatik olarak panoya kopyalanır.</p>
+<p><b>2.</b> Şimdi aşağıdaki alana 14 rakamlı kodu değil, panoya kopyalanan <b>uzun şifreli yedek metnini</b> yapıştır. Ardından Gönder'e dokun.</p>
 <textarea id="backup" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Panodaki şifreli yedeği buraya yapıştır"></textarea>
 <button class="secondary" id="paste" type="button">Panodan Yapıştır</button>
 <button id="send" type="button">Şifreli Yedeği TV'ye Gönder</button>
@@ -509,7 +517,11 @@ button.secondary{background:#294158;color:#fff}button:disabled{opacity:.55}
  });
  send.addEventListener('click',async function(){
    const value=area.value.trim();
-   if(!value){status.textContent='Önce şifreli yedeği yapıştır.';return;}
+   if(!value){status.textContent='Önce telefonda oluşturulan şifreli yedeği yapıştır.';return;}
+   if(/^\\d{14}$/.test(value)){status.textContent='Bu 14 haneli TV kodu. Kodu tarayıcıya değil, telefondaki CloudStream uygulamasının kod kutusuna gir. Sonra panoya kopyalanan uzun şifreli metni buraya yapıştır.';return;}
+   let envelope;
+   try{envelope=JSON.parse(value);}catch(e){status.textContent='Yapıştırılan metin şifreli yedek biçiminde değil. Telefonda şifreli yedeği yeniden oluşturup kopyala.';return;}
+   if(!envelope||envelope.format!=='NeonXtreamLanTransfer'||envelope.version!==1||!envelope.ciphertext){status.textContent='Bu metin Neon Xtream şifreli aktarım yedeği değil. 14 haneli kodu değil, oluşturulan şifreli metni yapıştır.';return;}
    if(value.length>8388608){status.textContent='Yedek çok büyük.';return;}
    send.disabled=true;status.textContent='Şifreli yedek TV’ye gönderiliyor...';
    try{

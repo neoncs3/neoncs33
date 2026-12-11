@@ -1315,13 +1315,14 @@ internal object XtreamProfileSettings {
     }
 
     private fun showBackupRestore(context: Context) {
+        // Use native list rows: custom focusable adapter rows could consume D-pad focus.
         AlertDialog.Builder(context)
             .setTitle("IPTV Yedekleme")
-            .setAdapter(tvListAdapter(context, listOf(
+            .setItems(arrayOf(
                 "Yedek oluştur • Panoya kopyala",
                 "Yedekten geri yükle • Panodan al",
                 "Telefonla TV'ye gönder • Şifreli yedek"
-            ))) { _, index ->
+            )) { _, index ->
                 when (index) {
                     0 -> {
                         AlertDialog.Builder(context)
@@ -1332,16 +1333,24 @@ internal object XtreamProfileSettings {
                                     "Yalnızca güvenli bir yere kaydet ve kimseyle paylaşma."
                             )
                             .setPositiveButton("Yedeği kopyala") { _, _ ->
-                                val backup = XtreamBackupStore.create(context)
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(
-                                    ClipData.newPlainText("Neon Xtream IPTV yedeği", backup)
-                                )
-                                Toast.makeText(
-                                    context,
-                                    "Yedek panoya kopyalandı. Güvenli bir yere kaydet.",
-                                    Toast.LENGTH_LONG
-                                ).show()
+                                try {
+                                    val backup = XtreamBackupStore.create(context)
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(
+                                        ClipData.newPlainText("Neon Xtream IPTV yedeği", backup)
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        "Yedek panoya kopyalandı. Güvenli bir yere kaydet.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } catch (error: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        error.message ?: "IPTV yedeği oluşturulamadı.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
                             }
                             .setNegativeButton("İptal", null)
                             .show()
@@ -1366,7 +1375,7 @@ internal object XtreamProfileSettings {
         }
         AlertDialog.Builder(context)
             .setTitle("TV aktarım kodu")
-            .setMessage("TV'de Telefon → TV Aktarımı'nı başlat. Ekrandaki 14 rakamlı tek kullanımlık kodu buraya gir. Yedek AES-GCM ile şifrelenecek ve panoya kopyalanacak. Sonra telefonda tarayıcıdan TV adresini açıp yapıştır.")
+            .setMessage("ÖNEMLİ: 14 rakamlı kodu bu alana, yani CloudStream uygulamasına gir. Kod tarayıcıdaki yedek alanına yazılmaz. Devam ettiğinde uygulama şifreli yedek oluşturup panoya kopyalar. Sonra TV adresini telefon tarayıcısında açıp panodaki uzun şifreli metni sayfaya yapıştır.")
             .setView(pinInput)
             .setPositiveButton("Şifreli yedeği kopyala") { _, _ ->
                 try {
