@@ -6,7 +6,7 @@
       "query": null,
       "item": "Canlı Radyo Dinle • Radyo D",
       "links": 1,
-      "positionMs": 1669,
+      "positionMs": 1546,
       "error": null
     },
     {
@@ -15,7 +15,7 @@
       "query": null,
       "item": "Canlı Radyo Dinle • Radyo Türkü sayfa testi",
       "links": 1,
-      "positionMs": 1664,
+      "positionMs": 1508,
       "error": null
     },
     {
@@ -42,7 +42,7 @@
       "query": null,
       "item": "Canlı Radyo Dinle • Tutku Radyo sayfa testi",
       "links": 1,
-      "positionMs": 1512,
+      "positionMs": 1867,
       "error": null
     },
     {
@@ -78,7 +78,7 @@
       "query": null,
       "item": "Canlı Radyo • Radyo D HLS oturum testi",
       "links": 1,
-      "positionMs": 1543,
+      "positionMs": 1699,
       "error": null
     },
     {
@@ -87,7 +87,7 @@
       "query": null,
       "item": "Canlı Radyo • SlowTürk HLS UserCode testi",
       "links": 1,
-      "positionMs": 1803,
+      "positionMs": 1591,
       "error": null
     },
     {
@@ -114,7 +114,7 @@
       "query": null,
       "item": "Canlı Radyo • Kral Pop HLS oturum testi",
       "links": 1,
-      "positionMs": 1668,
+      "positionMs": 1683,
       "error": null
     },
     {
@@ -123,17 +123,17 @@
       "query": null,
       "item": "Canlı Radyo • Kral FM HLS doğrudan test",
       "links": 1,
-      "positionMs": 1516,
+      "positionMs": 1665,
       "error": null
     },
     {
       "provider": "Canlı Radyo • Alem FM MP3 doğrudan test",
-      "status": "PASS",
+      "status": "FAIL",
       "query": null,
       "item": "Canlı Radyo • Alem FM MP3 doğrudan test",
       "links": 1,
-      "positionMs": 1998,
-      "error": null
+      "positionMs": 0,
+      "error": "ExoPlaybackException: Source error <- OpenException: iq: Exception in CronetUrlRequest: net::ERR_CONNECTION_REFUSED, ErrorCode=7, InternalErrorCode=-102, Retryable=false <- iq: Exception in CronetUrlRequest: net::ERR_CONNECTION_REFUSED, ErrorCode=7, InternalErrorCode=-102, Retryable=false. Aday denemeleri: doğrudan: Canlı Radyo • Alem FM MP3 doğrudan test -> oynatma başarısız (ExoPlaybackException: Source error <- OpenException: iq: Exception in CronetUrlRequest: net::ERR_CONNECTION_REFUSED, ErrorCode=7, InternalErrorCode=-102, Retryable=false <- iq: Exc)"
     },
     {
       "provider": "Canlı Radyo • Baba Radyo Icecast MP3 doğrudan test",
@@ -141,7 +141,7 @@
       "query": null,
       "item": "Canlı Radyo • Baba Radyo Icecast MP3 doğrudan test",
       "links": 1,
-      "positionMs": 1825,
+      "positionMs": 1927,
       "error": null
     },
     {
@@ -150,7 +150,7 @@
       "query": null,
       "item": "Canlı Radyo Dinle • Baba Radyo sayfa testi",
       "links": 1,
-      "positionMs": 1607,
+      "positionMs": 1959,
       "error": null
     },
     {
@@ -163,7 +163,7 @@
       "error": "ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403. Aday denemeleri: TRT: TRT Spor TR -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); Spor: A Spor Turkey -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); Spor: A Sport PK -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); Spor: Abu Dhabi Sports 1 Premium -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); beIN: beIN Sports 1 Arabic -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); beIN: beIN SPORTS 1 France -> o"
     }
   ],
-  "pass": 10,
+  "pass": 9,
   "blocked": 3,
-  "fail": 5
+  "fail": 6
 }
