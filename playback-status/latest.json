@@ -3,5 +3,5 @@
   "pass": 0,
   "blocked": 0,
   "fail": 1,
-  "error": "Playback raporu alınamadı ve logcat içinde NEON_PLAYBACK sonucu bulunamadı. Tanı: > Task :app:connectedPrereleaseDebugAndroidTest FAILED | FAILURE: Build failed with an exception. | Execution failed for task ':app:connectedPrereleaseDebugAndroidTest'."
+  "error": "Playback raporu alınamadı ve logcat içinde NEON_PLAYBACK sonucu bulunamadı"
 }
