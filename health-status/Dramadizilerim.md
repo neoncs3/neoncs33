@@ -8,7 +8,7 @@ HTTP: ✅ 200
 
 Anti-bot engeli: hayır
 
-Sayfa başlığı: Drama İzle – Türkçe Dublaj &amp; Altyazılı Kısa Dizi | Drama Dizilerim
+Sayfa başlığı: Drama Dizilerim — Türkçe Dublaj &amp; Altyazılı Drama Dizileri İzle
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
