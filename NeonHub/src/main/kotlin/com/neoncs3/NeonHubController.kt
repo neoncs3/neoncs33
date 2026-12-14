@@ -54,6 +54,7 @@ object NeonHubController {
         sources[NeonHubSettings.HUB_SOURCE_WEBDRAMATURKEY] = WebDramaTurkey()
         sources[NeonHubSettings.HUB_SOURCE_XTREAM_IPTV] = XtreamIPTVProvider()
         sources[NeonHubSettings.HUB_SOURCE_RADIO] = CanliRadyoDinleProvider()
+        sources[NeonHubSettings.HUB_SOURCE_SHORTIZLE] = Shortizle()
 
         // Apply CloudStream's provider-override values before routing by URL/name.
         sources.values.forEach { api -> runCatching { api.init() } }

@@ -1,4 +1,4 @@
-version = 77
+version = 78
 cloudstream {
     description = "NeonHub — neoncs3 sağlayıcılarının tek eklentide birleştirilmiş sürümü"
     authors = listOf("neoncs3")
@@ -105,6 +105,11 @@ val prepareMergedProviderSources by tasks.registering(org.gradle.api.tasks.Copy:
     }
     from(rootProject.file("CanliRadyoDinle/src/main/kotlin")) {
         into("CanliRadyoDinle")
+        exclude("**/*Plugin.kt")
+    }
+
+    from(rootProject.file("Shortizle/src/main/kotlin")) {
+        into("Shortizle")
         exclude("**/*Plugin.kt")
     }
 }

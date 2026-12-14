@@ -54,6 +54,7 @@ object NeonHubSettings {
     const val HUB_SOURCE_WEBDRAMATURKEY = "neonhub_source_webdramaturkey"
     const val HUB_SOURCE_XTREAM_IPTV = "neonhub_source_xtream_iptv"
     const val HUB_SOURCE_RADIO = "neonhub_source_radio"
+    const val HUB_SOURCE_SHORTIZLE = "neonhub_source_shortizle"
     const val HUB_LIGHT_MODE = "neonhub_light_mode" // Compatibility with prior versions.
     const val HUB_PERFORMANCE_LEVEL = "neonhub_performance_level"
 
@@ -91,7 +92,8 @@ object NeonHubSettings {
         Source(HUB_SOURCE_TIZAM, "TiZam", "Film ve dizi kataloğu"),
         Source(HUB_SOURCE_WEBDRAMATURKEY, "WebDramaTurkey", "Asya dizileri"),
         Source(HUB_SOURCE_XTREAM_IPTV, "Xtream IPTV", "Çoklu profil, M3U, EPG ve canlı TV"),
-        Source(HUB_SOURCE_RADIO, "Canlı Radyo Dinle", "Radyo istasyonları ve müzik türleri")
+        Source(HUB_SOURCE_RADIO, "Canlı Radyo Dinle", "Radyo istasyonları ve müzik türleri"),
+        Source(HUB_SOURCE_SHORTIZLE, "Shortizle", "Kısa ve mini diziler")
     )
 
     fun enabled(key: String): Boolean = getKey<Boolean>(key)

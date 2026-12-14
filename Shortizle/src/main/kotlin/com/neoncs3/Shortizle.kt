@@ -1,0 +1,535 @@
+package com.neoncs3
+
+import com.lagradost.cloudstream3.*
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import java.net.URI
+import java.net.URLEncoder
+import java.util.Locale
+
+/**
+ * Shortizle kısa/mini dizi sağlayıcısı.
+ *
+ * Katalog ve detay sayfaları HTML üzerinden okunur. Bölüm adresleri
+ * CloudStream episode data içinde korunur; oynatıcı çözümü NeonCore resolver'a bırakılır.
+ */
+class Shortizle : NeonMainAPI() {
+    override var mainUrl = "https://shortizle.com"
+    override var name = "Shortizle"
+    override var lang = "tr"
+    override val hasMainPage = true
+    override val hasQuickSearch = true
+    override val supportedTypes = setOf(TvType.TvSeries)
+    override var sequentialMainPage = true
+
+    private val requestTimeoutMs = 15_000L
+    private val siteHeaders: Map<String, String>
+        get() = neonHeaders + mapOf(
+            "Accept" to "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Referer" to (mainUrl + "/")
+        )
+
+    private val genrePages = listOf(
+        "Aile" to "aile",
+        "Aksiyon" to "aksiyon",
+        "Animasyon" to "animasyon",
+        "Aşk" to "ask",
+        "Bebek & Çocuk" to "bebek-cocuk",
+        "Bilim Kurgu" to "bilim-kurgu",
+        "Boşanma & Pişmanlık" to "bosanma-pismanlik",
+        "Dahi" to "dahi",
+        "Dram" to "dram",
+        "Evlilik" to "evlilik",
+        "Fantastik" to "fantastik",
+        "Gençlik & Okul" to "genclik-okul",
+        "Gerilim & Gizem" to "gerilim-gizem",
+        "Gizli Kimlik" to "gizli-kimlik",
+        "Güçlü Kadın" to "guclu-kadin",
+        "Güçlünün Dönüşü" to "guclunun-donusu",
+        "İhanet & Aldatma" to "ihanet-aldatma",
+        "İntikam" to "intikam",
+        "Komedi" to "komedi",
+        "Korku & Kıyamet" to "korku-kiyamet",
+        "Kurt Adam & Doğaüstü" to "kurt-adam-dogaustu",
+        "LGBTQ+" to "lgbtq",
+        "Life OL" to "life-ol",
+        "Mafya & Suç" to "mafya-suc",
+        "Military" to "military",
+        "Milyarder & CEO" to "milyarder-ceo",
+        "Mistaken Identity" to "mistaken-identity",
+        "Modern" to "modern",
+        "Ofis & Meslek" to "ofis-meslek",
+        "Second Chance" to "second-chance",
+        "Sistem & Oyun Dünyası" to "sistem-oyun-dunyasi",
+        "Super Power" to "super-power",
+        "Tarih & Saray" to "tarih-saray",
+        "Yaş Farkı" to "yas-farki",
+        "Yeniden Doğuş & Zaman Yolculuğu" to "yeniden-dogus-zaman-yolculugu",
+        "Yetişkin" to "yetiskin"
+    )
+
+    override val mainPage = mainPageOf(
+        (mainUrl + "/") to "Öne Çıkanlar",
+        (mainUrl + "/koleksiyonlar") to "Tüm Koleksiyonlar",
+        (mainUrl + "/yeni-cikanlar") to "Yeni Çıkanlar",
+        (mainUrl + "/trendler") to "Trendler",
+        (mainUrl + "/siralama") to "Sıralama"
+    ) + genrePages.map { item ->
+        (mainUrl + "/kategori/" + item.second) to item.first
+    }
+
+    private fun pageUrl(base: String, page: Int): String {
+        if (page <= 1) return base
+        val delimiter = if (base.contains("?")) "&" else "?"
+        return base + delimiter + "page=" + page
+    }
+
+    private suspend fun documentFor(url: String, referer: String = mainUrl + "/"): Document? =
+        runCatching {
+            app.get(
+                url,
+                headers = siteHeaders + ("Referer" to referer),
+                referer = referer,
+                timeout = requestTimeoutMs,
+                allowRedirects = true
+            ).document
+        }.getOrNull()
+
+    private fun normalizeText(value: String): String =
+        value.lowercase(Locale.ROOT)
+            .replace('ı', 'i')
+            .replace('ş', 's')
+            .replace('ğ', 'g')
+            .replace('ü', 'u')
+            .replace('ö', 'o')
+            .replace('ç', 'c')
+            .replace(Regex("""[^a-z0-9]+"""), " ")
+            .trim()
+
+    private fun cleanTitle(raw: String): String =
+        raw.replace(
+            Regex("""(?i)\b(?:altyazılı|altyazı|dublajlı|dublaj|alt\s*/\s*dub)\b"""),
+            " "
+        )
+            .replace(Regex("""(?i)\bAI\b|\+18"""), " ")
+            .replace(Regex("""(?i)\b\d+\s*bölüm\b"""), " ")
+            .replace(Regex("""\s*[·|]\s*"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim(' ', '-', '–', '•', '|')
+
+    private fun absolute(raw: String?, base: String): String? {
+        val value = neonNormalizeUrl(raw, base)
+        if (value.isBlank()) return null
+        val uri = runCatching { URI(value) }.getOrNull() ?: return null
+        if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) return null
+        return value
+    }
+
+    private fun posterFrom(anchor: Element, base: String): String? {
+        val nodes = listOfNotNull(
+            anchor.selectFirst("img"),
+            anchor.parent()?.selectFirst("img"),
+            anchor.parent()?.parent()?.selectFirst("img"),
+            anchor.parent()?.parent()?.parent()?.selectFirst("img")
+        ).distinct()
+
+        for (image in nodes) {
+            val raw = sequenceOf(
+                image.attr("data-poster"),
+                image.attr("data-src"),
+                image.attr("data-lazy-src"),
+                image.attr("data-original"),
+                image.attr("src")
+            ).firstOrNull { it.isNotBlank() } ?: continue
+            if (
+                raw.startsWith("data:", true) ||
+                raw.contains("placeholder", true) ||
+                raw.contains("avatar", true) ||
+                raw.contains("logo", true) ||
+                raw.contains("blank", true)
+            ) continue
+            absolute(raw, base)?.let { return it }
+        }
+
+        val card = anchor.parent()?.parent()
+        val style = card?.selectFirst("[style*='background-image']")?.attr("style").orEmpty()
+        val background = Regex("""(?i)url\(['"]?([^'")]+)""")
+            .find(style)?.groupValues?.getOrNull(1)
+        return absolute(background, base)
+    }
+
+    private fun cardTitle(anchor: Element): String? {
+        val image = anchor.selectFirst("img")
+            ?: anchor.parent()?.selectFirst("img")
+            ?: anchor.parent()?.parent()?.selectFirst("img")
+        val candidates = listOf(
+            anchor.selectFirst("h2, h3, h4, [class*=title], [class*=name]")?.text(),
+            anchor.attr("title"),
+            image?.attr("alt"),
+            image?.attr("title"),
+            anchor.text()
+        )
+        return candidates.asSequence()
+            .map { cleanTitle(it.orEmpty()) }
+            .firstOrNull {
+                it.length >= 2 &&
+                    !it.equals("oynat", true) &&
+                    !it.equals("diziyi izle", true)
+            }
+    }
+
+    private fun parseCards(document: Document): List<SearchResponse> {
+        val base = document.location().ifBlank { mainUrl }
+        return document.select("a[href*='/icerik/']")
+            .mapNotNull { anchor ->
+                val url = absolute(anchor.attr("href"), base) ?: return@mapNotNull null
+                val path = runCatching { URI(url).path.orEmpty() }.getOrDefault("")
+                if (!path.contains("/icerik/")) return@mapNotNull null
+                val title = cardTitle(anchor) ?: return@mapNotNull null
+                val poster = posterFrom(anchor, base)
+                newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
+                    posterUrl = poster
+                }
+            }
+            .distinctBy { it.url }
+    }
+
+    override suspend fun getMainPage(
+        page: Int,
+        request: MainPageRequest
+    ): HomePageResponse {
+        val url = pageUrl(request.data, page)
+        val document = documentFor(url) ?: return newHomePageResponse(
+            request.name,
+            emptyList(),
+            false
+        )
+
+        val items = parseCards(document)
+        val lastPage = document.select("a[href*='page=']")
+            .mapNotNull { anchor ->
+                Regex("""[?&]page=(\d+)""")
+                    .find(anchor.attr("href"))
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.toIntOrNull()
+            }
+            .maxOrNull()
+
+        val hasNext = if (lastPage != null) {
+            lastPage > page
+        } else {
+            items.size >= 60 && page < 200
+        }
+        return newHomePageResponse(request.name, items, hasNext)
+    }
+
+    private fun matchesQuery(item: SearchResponse, query: String): Boolean {
+        val normalizedQuery = normalizeText(query)
+        val normalizedTitle = normalizeText(item.name)
+        if (normalizedQuery.isBlank()) return false
+        if (normalizedTitle.contains(normalizedQuery)) return true
+        val words = normalizedQuery.split(" ").filter { it.length > 1 }
+        return words.isNotEmpty() && words.all { normalizedTitle.contains(it) }
+    }
+
+    private fun encodeParams(values: Map<String, String>): String =
+        values.entries.joinToString("&") { entry ->
+            URLEncoder.encode(entry.key, "UTF-8") + "=" +
+                URLEncoder.encode(entry.value, "UTF-8")
+        }
+
+    private fun appendQuery(url: String, query: String): String {
+        if (query.isBlank()) return url
+        return url + (if (url.contains("?")) "&" else "?") + query
+    }
+
+    private suspend fun searchThroughSiteForm(query: String): List<SearchResponse> {
+        val collectionUrl = mainUrl + "/koleksiyonlar"
+        val document = documentFor(collectionUrl) ?: return emptyList()
+
+        for (form in document.select("form")) {
+            val input = form.select("input").firstOrNull { element ->
+                val placeholder = element.attr("placeholder")
+                val name = element.attr("name")
+                placeholder.contains("ara", true) ||
+                    placeholder.contains("search", true) ||
+                    name.contains("search", true) ||
+                    name.equals("q", true) ||
+                    name.equals("query", true)
+            } ?: continue
+
+            val inputName = input.attr("name").ifBlank { "q" }
+            val values = linkedMapOf<String, String>()
+            form.select("input[name]").forEach { field ->
+                val type = field.attr("type").lowercase(Locale.ROOT)
+                if (type !in setOf("submit", "button", "reset", "file")) {
+                    values[field.attr("name")] = field.attr("value")
+                }
+            }
+            form.select("select[name]").forEach { field ->
+                val selected = field.selectFirst("option[selected]") ?: field.selectFirst("option")
+                values[field.attr("name")] = selected?.attr("value").orEmpty()
+            }
+            values[inputName] = query
+            values["page"] = "1"
+
+            val action = absolute(form.attr("action").ifBlank { collectionUrl }, collectionUrl)
+                ?: collectionUrl
+            val method = form.attr("method").ifBlank { "get" }
+            val resultDocument = if (method.equals("post", true)) {
+                runCatching {
+                    app.post(
+                        action,
+                        data = values,
+                        headers = siteHeaders + mapOf(
+                            "Referer" to collectionUrl,
+                            "Origin" to mainUrl
+                        ),
+                        referer = collectionUrl,
+                        timeout = requestTimeoutMs,
+                        allowRedirects = true
+                    ).document
+                }.getOrNull()
+            } else {
+                documentFor(appendQuery(action, encodeParams(values)), collectionUrl)
+            } ?: continue
+
+            val results = parseCards(resultDocument)
+            if (results.isNotEmpty()) {
+                val matching = results.filter { matchesQuery(it, query) }
+                if (matching.isNotEmpty()) return matching
+            }
+        }
+        return emptyList()
+    }
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val term = query.trim()
+        if (term.isBlank()) return emptyList()
+
+        val formResults = runCatching { searchThroughSiteForm(term) }
+            .getOrDefault(emptyList())
+        if (formResults.isNotEmpty()) return formResults
+
+        val encoded = URLEncoder.encode(term, "UTF-8")
+        val candidates = listOf(
+            mainUrl + "/koleksiyonlar?q=" + encoded,
+            mainUrl + "/koleksiyonlar?search=" + encoded,
+            mainUrl + "/koleksiyonlar?query=" + encoded,
+            mainUrl + "/arama?q=" + encoded,
+            mainUrl + "/ara?q=" + encoded,
+            mainUrl + "/search?q=" + encoded
+        )
+
+        for (candidate in candidates) {
+            val document = documentFor(candidate) ?: continue
+            val items = parseCards(document)
+            val matching = items.filter { matchesQuery(it, term) }
+            if (matching.isNotEmpty()) return matching
+        }
+        return emptyList()
+    }
+
+    override suspend fun quickSearch(query: String): List<SearchResponse> = search(query)
+
+    private data class EpisodeTarget(
+        val season: Int,
+        val number: Int,
+        val watchUrl: String,
+        val label: String
+    )
+
+    private fun episodeTarget(anchor: Element, base: String): EpisodeTarget? {
+        val url = absolute(anchor.attr("href"), base) ?: return null
+        val match = Regex(
+            """(?i)/watch/([^/?#]+)/(\d+)/(\d+)(?:[/?#]|$)"""
+        ).find(url) ?: return null
+        val season = match.groupValues[2].toIntOrNull() ?: return null
+        val number = match.groupValues[3].toIntOrNull() ?: return null
+        if (season !in 1..100 || number !in 1..1000) return null
+        val label = anchor.text().trim().ifBlank {
+            "Bölüm " + number.toString().padStart(2, '0')
+        }
+        return EpisodeTarget(season, number, url, label)
+    }
+
+    private fun totalEpisodeCount(document: Document, detectedMax: Int): Int {
+        val text = document.text()
+        val headingCount = Regex("""(?i)bölümler?\s*[:：-]?\s*(\d{1,4})""")
+            .find(text)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val groupMax = Regex("""(?<!\d)(\d{1,4})\s*[–—-]\s*(\d{1,4})(?!\d)""")
+            .findAll(text)
+            .mapNotNull { it.groupValues.getOrNull(2)?.toIntOrNull() }
+            .maxOrNull() ?: 0
+        return maxOf(headingCount, groupMax, detectedMax).coerceIn(0, 1000)
+    }
+
+    private fun makeEpisodes(
+        document: Document,
+        detailUrl: String,
+        poster: String?
+    ): List<Episode> {
+        val targets = document.select("a[href*='/watch/']")
+            .mapNotNull { episodeTarget(it, detailUrl) }
+            .distinctBy { it.season to it.number }
+
+        val first = targets.minByOrNull { it.number } ?: return emptyList()
+        val slug = Regex("""(?i)/watch/([^/?#]+)/""")
+            .find(first.watchUrl)
+            ?.groupValues
+            ?.getOrNull(1)
+            .orEmpty()
+        val season = first.season
+        val detectedMax = targets.maxOfOrNull { it.number } ?: 0
+        val count = totalEpisodeCount(document, detectedMax)
+        if (slug.isBlank() || count <= 0) return emptyList()
+
+        val known = targets.associateBy { it.season to it.number }
+        val watchBase = mainUrl + "/watch/" + slug + "/" + season + "/"
+        return (1..count).map { number ->
+            val target = known[season to number]
+            val watchUrl = target?.watchUrl ?: (watchBase + number)
+            val cleanLabel = target?.label?.takeIf {
+                it.isNotBlank() && !it.matches(Regex("""\d{1,3}"""))
+            }
+            val label = cleanLabel ?: ("Bölüm " + number.toString().padStart(2, '0'))
+
+            newEpisode(watchUrl + "||" + detailUrl) {
+                name = label
+                this.season = season
+                episode = number
+                posterUrl = poster
+            }
+        }
+    }
+
+    private fun detailPoster(document: Document, detailUrl: String): String? {
+        val candidates = listOf(
+            document.selectFirst("meta[property=og:image]")?.attr("content"),
+            document.selectFirst("meta[name=twitter:image]")?.attr("content"),
+            document.selectFirst("meta[itemprop=image]")?.attr("content"),
+            document.selectFirst("main img")?.attr("data-poster"),
+            document.selectFirst("main img")?.attr("data-src"),
+            document.selectFirst("main img")?.attr("data-lazy-src"),
+            document.selectFirst("main img")?.attr("src")
+        )
+        return candidates.firstNotNullOfOrNull { absolute(it, detailUrl) }
+    }
+
+    private fun detailPlot(document: Document): String? {
+        val aboutHeading = document.select("h2, h3, h4").firstOrNull {
+            it.text().contains("hakkında", true) ||
+                it.text().contains("konu", true) ||
+                it.text().contains("özet", true)
+        }
+        val nearby = aboutHeading?.nextElementSibling()?.text()?.trim()
+        val candidates = listOf(
+            nearby,
+            document.selectFirst("[class*=synopsis], [class*=description], [class*=overview]")?.text(),
+            document.selectFirst("meta[property=og:description]")?.attr("content"),
+            document.selectFirst("meta[name=description]")?.attr("content")
+        )
+        return candidates.firstOrNull {
+            !it.isNullOrBlank() && it.length > 35
+        }?.trim()
+    }
+
+    private fun detailTags(document: Document): List<String> =
+        document.select("a[href*='/kategori/'], a[href*='/tur/'], a[href*='/genre/']")
+            .map { it.text().trim() }
+            .filter {
+                it.length in 2..45 &&
+                    !it.equals("Diziler", true) &&
+                    !it.equals("Kategoriler", true)
+            }
+            .distinct()
+            .take(20)
+
+    private fun detailLanguage(document: Document): String? {
+        val text = document.text()
+        val match = Regex(
+            """(?i)(?:Dil|Ses)\s*[:：]?\s*(Türkçe altyazı|Türkçe dublaj|Altyazılı|Dublajlı)"""
+        ).find(text)?.groupValues?.getOrNull(1)
+        return match?.trim()
+    }
+
+    private fun detailScore(document: Document): String? {
+        val raw = Regex("""(?i)(\d+(?:[.,]\d+)?)\s*/\s*5""")
+            .find(document.text())?.groupValues?.getOrNull(1)
+            ?.replace(',', '.')?.toDoubleOrNull()
+            ?: return null
+        if (raw !in 0.0..5.0) return null
+        return (raw * 2.0).toString()
+    }
+
+    override suspend fun load(url: String): LoadResponse? {
+        val pageUrl = absolute(url, mainUrl) ?: return null
+        if (!pageUrl.contains("/icerik/")) return null
+
+        val document = documentFor(pageUrl) ?: return null
+        val title = sequenceOf(
+            document.selectFirst("h1")?.text(),
+            document.selectFirst("meta[property=og:title]")?.attr("content"),
+            document.title()
+        ).mapNotNull { it?.trim()?.takeIf { value -> value.isNotBlank() } }
+            .map {
+                it.replace(Regex("""(?i)\s*(?:izle|watch)\s*[–|-].*$"""), "").trim()
+            }
+            .firstOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: throw ErrorLoadingException("Shortizle dizi başlığı okunamadı.")
+
+        val poster = detailPoster(document, pageUrl)
+        val plot = detailPlot(document)
+        val tags = (detailTags(document) + listOfNotNull(detailLanguage(document))).distinct()
+        val episodes = makeEpisodes(document, pageUrl, poster)
+        if (episodes.isEmpty()) {
+            throw ErrorLoadingException(
+                "Shortizle bölüm listesi okunamadı. Dizi sayfasındaki bölüm bağlantıları bulunamadı."
+            )
+        }
+
+        val recommendations = parseCards(document)
+            .filterNot { it.url.equals(pageUrl, true) }
+            .distinctBy { it.url }
+            .take(12)
+
+        val response = newTvSeriesLoadResponse(
+            title,
+            pageUrl,
+            TvType.TvSeries,
+            episodes
+        ) {
+            posterUrl = poster
+            this.plot = plot
+            this.tags = tags
+            detailScore(document)?.let { score = Score.from10(it) }
+            this.recommendations = recommendations
+        }
+        return neonEnrichResponse(response, document, pageUrl)
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val parts = data.split("||", limit = 2)
+        val watchUrl = parts.firstOrNull()?.trim().orEmpty()
+        val referer = parts.getOrNull(1)?.trim()?.takeIf { it.startsWith("http", true) }
+            ?: (mainUrl + "/")
+        val mediaPage = absolute(watchUrl, referer) ?: return false
+
+        return neonResolveLinks(
+            mediaPage,
+            sourceName = name,
+            subtitleCallback = subtitleCallback,
+            callback = callback,
+            maxDepth = 4,
+            referer = referer
+        )
+    }
+}
