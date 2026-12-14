@@ -224,6 +224,38 @@ class Shortizle : NeonMainAPI() {
             }
     }
 
+    private suspend fun fillMissingPosters(
+        items: List<SearchResponse>,
+        maxDetailLookups: Int = 20
+    ): List<SearchResponse> {
+        var lookupsLeft = maxDetailLookups
+        return items.map { item ->
+            if (!item.posterUrl.isNullOrBlank() || lookupsLeft <= 0) return@map item
+
+            val cacheKey = "shortizle:poster:" + item.url
+            val cached = NeonMemoryCache.get(cacheKey)
+            val poster = if (cached != null) {
+                cached.takeIf { it.isNotBlank() && it != "-" }
+            } else {
+                lookupsLeft--
+                val detail = documentFor(item.url, mainUrl + "/")
+                val contentRoot = detail?.selectFirst("main, article") ?: detail?.body()
+                val resolved = detail?.let { detailPoster(it, item.url) }
+                    ?: contentRoot?.let { posterFrom(it, item.url) }
+                NeonMemoryCache.put(cacheKey, resolved ?: "-", 3_600_000L)
+                resolved
+            }
+
+            if (poster.isNullOrBlank()) {
+                item
+            } else {
+                newTvSeriesSearchResponse(item.name, item.url, TvType.TvSeries) {
+                    posterUrl = poster
+                }
+            }
+        }
+    }
+
     private fun parseCards(document: Document): List<SearchResponse> {
         val base = document.location().ifBlank { mainUrl }
         return document.select("a[href*='/icerik/']")
@@ -251,7 +283,7 @@ class Shortizle : NeonMainAPI() {
             false
         )
 
-        val items = parseCards(document)
+        val items = fillMissingPosters(parseCards(document))
         val lastPage = document.select("a[href*='page=']")
             .mapNotNull { anchor ->
                 Regex("""[?&]page=(\d+)""")
@@ -344,7 +376,7 @@ class Shortizle : NeonMainAPI() {
             val results = parseCards(resultDocument)
             if (results.isNotEmpty()) {
                 val matching = results.filter { matchesQuery(it, query) }
-                if (matching.isNotEmpty()) return matching
+                if (matching.isNotEmpty()) return fillMissingPosters(matching)
             }
         }
         return emptyList()
@@ -372,7 +404,7 @@ class Shortizle : NeonMainAPI() {
             val document = documentFor(candidate) ?: continue
             val items = parseCards(document)
             val matching = items.filter { matchesQuery(it, term) }
-            if (matching.isNotEmpty()) return matching
+            if (matching.isNotEmpty()) return fillMissingPosters(matching)
         }
         return emptyList()
     }
