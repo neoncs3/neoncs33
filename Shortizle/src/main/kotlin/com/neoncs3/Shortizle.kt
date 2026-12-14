@@ -133,37 +133,75 @@ class Shortizle : NeonMainAPI() {
         return value
     }
 
+    private fun firstSrcsetUrl(raw: String): String? =
+        raw.split(',')
+            .asSequence()
+            .map { it.trim().substringBefore(' ').trim() }
+            .firstOrNull { it.isNotBlank() }
+
+    private fun usablePoster(raw: String?, base: String): String? {
+        val value = raw?.trim().orEmpty()
+        if (
+            value.isBlank() ||
+            value.startsWith("data:", true) ||
+            value.startsWith("blob:", true) ||
+            value.startsWith("javascript:", true) ||
+            value.contains("placeholder", true) ||
+            value.contains("transparent", true) ||
+            value.contains("pixel.", true) ||
+            value.contains("/blank", true) ||
+            value.contains("spacer", true)
+        ) return null
+        return absolute(value, base)
+    }
+
     private fun posterFrom(anchor: Element, base: String): String? {
-        val nodes = listOfNotNull(
-            anchor.selectFirst("img"),
-            anchor.parent()?.selectFirst("img"),
-            anchor.parent()?.parent()?.selectFirst("img"),
-            anchor.parent()?.parent()?.parent()?.selectFirst("img")
-        ).distinct()
+        // Some cards place the title link beside the poster link. Walk up the card tree
+        // and inspect nested images, picture/source srcsets, lazy attributes and CSS backgrounds.
+        var scope: Element? = anchor
+        repeat(7) {
+            val container = scope ?: return@repeat
+            val nodes = buildList {
+                add(container)
+                addAll(
+                    container.select(
+                        "img, picture source, source[srcset], [data-poster], [data-image], " +
+                            "[data-bg], [data-background], [style*='background-image']"
+                    )
+                )
+            }.distinct()
 
-        for (image in nodes) {
-            val raw = sequenceOf(
-                image.attr("data-poster"),
-                image.attr("data-src"),
-                image.attr("data-lazy-src"),
-                image.attr("data-original"),
-                image.attr("src")
-            ).firstOrNull { it.isNotBlank() } ?: continue
-            if (
-                raw.startsWith("data:", true) ||
-                raw.contains("placeholder", true) ||
-                raw.contains("avatar", true) ||
-                raw.contains("logo", true) ||
-                raw.contains("blank", true)
-            ) continue
-            absolute(raw, base)?.let { return it }
+            for (node in nodes) {
+                val attributes = sequenceOf(
+                    node.attr("data-poster"),
+                    node.attr("data-image"),
+                    node.attr("data-original"),
+                    node.attr("data-original-src"),
+                    node.attr("data-lazy-src"),
+                    node.attr("data-src"),
+                    node.attr("data-lazy"),
+                    node.attr("data-bg"),
+                    node.attr("data-background"),
+                    firstSrcsetUrl(node.attr("data-srcset")),
+                    firstSrcsetUrl(node.attr("data-lazy-srcset")),
+                    firstSrcsetUrl(node.attr("srcset")),
+                    node.attr("src"),
+                    node.attr("content")
+                )
+                for (candidate in attributes) {
+                    usablePoster(candidate, base)?.let { return it }
+                }
+
+                val backgroundUrls = Regex("""(?i)url\(['"]?([^'")]+)""")
+                    .findAll(node.attr("style"))
+                    .map { it.groupValues[1] }
+                for (candidate in backgroundUrls) {
+                    usablePoster(candidate, base)?.let { return it }
+                }
+            }
+            scope = container.parent()
         }
-
-        val card = anchor.parent()?.parent()
-        val style = card?.selectFirst("[style*='background-image']")?.attr("style").orEmpty()
-        val background = Regex("""(?i)url\(['"]?([^'")]+)""")
-            .find(style)?.groupValues?.getOrNull(1)
-        return absolute(background, base)
+        return null
     }
 
     private fun cardTitle(anchor: Element): String? {
