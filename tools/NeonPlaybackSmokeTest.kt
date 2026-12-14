@@ -392,6 +392,12 @@ class NeonPlaybackSmokeTest {
         Target("SetFilmIzle", listOf("Inception", "Interstellar", "The Batman")),
         Target("SinemaCX", listOf("Inception", "Interstellar", "The Batman")),
         Target("WebDramaTurkey", listOf("Squid Game", "Moving", "Alchemy of Souls")),
+        Target(
+            name = "Shortizle • İblis Öğretmenimi Ehlileştirdim",
+            queries = listOf("İblis Öğretmenimi Ehlileştirdim"),
+            directUrls = listOf("https://shortizle.com/icerik/iblis-ogretmenimi-ehlilestirdim-he6p"),
+            apiName = "NeonHub",
+        ),
     )
 
     private fun generatedSampleQueries(provider: MainAPI): List<String> {

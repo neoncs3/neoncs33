@@ -1,4 +1,4 @@
-version = 1
+version = 2
 
 cloudstream {
     description = "Shortizle kısa ve mini dizi sağlayıcısı"

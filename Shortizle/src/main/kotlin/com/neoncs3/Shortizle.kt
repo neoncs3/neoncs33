@@ -75,6 +75,7 @@ class Shortizle : NeonMainAPI() {
             mainPageOf(
                 (mainUrl + "/") to "Öne Çıkanlar",
                 (mainUrl + "/koleksiyonlar") to "Tüm Koleksiyonlar",
+                (mainUrl + "/populer") to "En Çok İzlenenler",
                 (mainUrl + "/yeni-cikanlar") to "Yeni Çıkanlar",
                 (mainUrl + "/trendler") to "Trendler",
                 (mainUrl + "/siralama") to "Sıralama"
