@@ -2,6 +2,7 @@ package com.neoncs3
 
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
@@ -588,6 +589,29 @@ class Shortizle : NeonMainAPI() {
         return neonEnrichResponse(response, document, pageUrl)
     }
 
+    private fun playerUrlsFromText(raw: String, baseUrl: String): List<String> {
+        val text = raw
+            .replace("\\/", "/")
+            .replace("\\u0026", "&")
+            .replace("&amp;", "&")
+            .replace("\\\"", "\"")
+
+        val keyPattern = Regex(
+            """(?is)["']?(?:src|file|file_url|source|source_url|url|embed|embed_url|iframe|iframe_url|video_url|video_src|videourl|play_url|playurl|player_url|playerurl|hls|hls_url|playlist|stream|stream_url|media_url|manifest|playback_url|content_url)["']?\s*[:=]\s*["']([^"'<>\s]+)["']"""
+        )
+        return keyPattern.findAll(text)
+            .mapNotNull { match ->
+                val value = neonNormalizeUrl(match.groupValues[1], baseUrl)
+                    .trimEnd('"', '\'', ')', ']', '}', ',', ';')
+                val uri = runCatching { URI(value) }.getOrNull() ?: return@mapNotNull null
+                if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) null
+                else value
+            }
+            .distinct()
+            .take(100)
+            .toList()
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -600,13 +624,84 @@ class Shortizle : NeonMainAPI() {
             ?: (mainUrl + "/")
         val mediaPage = absolute(watchUrl, referer) ?: return false
 
-        return neonResolveLinks(
-            mediaPage,
+        // First let the shared resolver handle ordinary iframe/video pages and registered extractors.
+        if (neonResolveLinks(
+                mediaPage,
+                sourceName = name,
+                subtitleCallback = subtitleCallback,
+                callback = callback,
+                maxDepth = 5,
+                referer = referer
+            )
+        ) return true
+
+        // Shortizle can keep its selected episode source in lazy iframe attributes,
+        // embedded JSON, or an external player bundle instead of a direct <video> tag.
+        val html = neonCachedHtml(mediaPage, referer, 45_000L) ?: return false
+        val document = Jsoup.parse(html, mediaPage)
+        val candidates = linkedSetOf<String>()
+        candidates.addAll(neonExtractPlayerCandidates(document, mediaPage))
+        candidates.addAll(neonExtractMediaUrls(html))
+
+        document.select("script:not([src]), script[type*=json], [data-player], [data-config], [data-state]")
+            .forEach { node ->
+                val block = node.data().ifBlank { node.html() }
+                candidates.addAll(playerUrlsFromText(block, mediaPage))
+                candidates.addAll(neonExtractMediaUrls(block))
+            }
+
+        val scripts = document.select("script[src]")
+            .map { neonNormalizeUrl(it.attr("src"), mediaPage) }
+            .filter { it.endsWith(".js", true) || ".js?" in it.lowercase() }
+            .filterNot {
+                it.contains("googletagmanager", true) ||
+                    it.contains("google-analytics", true) ||
+                    it.contains("analytics", true) ||
+                    it.contains("ads", true)
+            }
+            .distinct()
+            .take(6)
+
+        for (scriptUrl in scripts) {
+            val body = runCatching {
+                app.get(
+                    scriptUrl,
+                    headers = siteHeaders + ("Referer" to mediaPage),
+                    referer = mediaPage,
+                    timeout = 6_000L,
+                    allowRedirects = true
+                ).takeIf { it.isSuccessful }?.text
+            }.getOrNull().orEmpty()
+            if (body.isBlank()) continue
+            candidates.addAll(neonExtractMediaUrls(body))
+            candidates.addAll(playerUrlsFromText(body, scriptUrl))
+        }
+
+        val baseHost = runCatching { URI(mainUrl).host.orEmpty() }.getOrDefault("")
+        val playerCandidates = candidates.filter { candidate ->
+            val normalized = neonNormalizeUrl(candidate, mediaPage)
+            val uri = runCatching { URI(normalized) }.getOrNull()
+            val host = uri?.host.orEmpty()
+            val path = uri?.path.orEmpty().lowercase()
+            val staticAsset = listOf(
+                ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg",
+                ".css", ".woff", ".woff2", ".ttf"
+            ).any(path::endsWith)
+
+            normalized != mediaPage && !staticAsset &&
+                (neonIsMediaUrl(normalized) ||
+                    (host.isNotBlank() && !host.equals(baseHost, true)) ||
+                    listOf("api", "player", "embed", "video", "stream", "episode",
+                        "watch", "play", "source", "manifest").any(path::contains))
+        }
+
+        return neonResolveLinkCandidates(
+            playerCandidates,
             sourceName = name,
             subtitleCallback = subtitleCallback,
             callback = callback,
-            maxDepth = 4,
-            referer = referer
+            maxDepth = 5,
+            referer = mediaPage
         )
     }
 }
