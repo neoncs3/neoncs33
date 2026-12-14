@@ -933,15 +933,154 @@ internal object XtreamBackupStore {
 internal object XtreamProfileSettings {
     private object P {
         const val BG = "#0B1420"
-        const val CARD = "#142235"
-        const val ALT = "#1A2B40"
-        const val BORDER = "#2B4058"
+        const val CARD = "#172B41"
+        const val ALT = "#233B54"
+        const val BORDER = "#48627D"
         const val TEXT = "#F5F7FA"
         const val MUTED = "#A7B6C8"
         const val GOLD = "#F1B95A"
         const val MINT = "#55D6BE"
         const val RED = "#DD766E"
     }
+
+    private data class SubscriptionBadge(val text: String, val tint: String)
+
+    private fun subscriptionPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences("neon_xtream_subscription_badges", Context.MODE_PRIVATE)
+
+    private fun parseSubscriptionExpiry(raw: String): Long? {
+        val value = raw.trim().toLongOrNull()?.takeIf { it > 0L } ?: return null
+        return if (value >= 100_000_000_000L) value
+        else if (value <= Long.MAX_VALUE / 1000L) value * 1000L
+        else null
+    }
+
+    private fun saveSubscriptionBadge(
+        context: Context,
+        profileId: String,
+        status: String,
+        expirationMillis: Long?
+    ) {
+        subscriptionPrefs(context).edit()
+            .putString("status:$profileId", status.ifBlank { "Bilinmiyor" })
+            .putLong("expires:$profileId", expirationMillis ?: 0L)
+            .putLong("checked:$profileId", System.currentTimeMillis())
+            .apply()
+    }
+
+    private fun subscriptionBadge(context: Context, profileId: String): SubscriptionBadge {
+        val prefs = subscriptionPrefs(context)
+        val status = prefs.getString("status:$profileId", "").orEmpty()
+        val expiry = prefs.getLong("expires:$profileId", 0L)
+        if (status.isBlank()) {
+            return SubscriptionBadge("Abonelik: Bilgi alınıyor...", P.MUTED)
+        }
+
+        val normalized = status.lowercase(java.util.Locale.ROOT)
+        if (normalized in setOf("0", "false", "disabled", "expired", "banned", "inactive", "blocked", "giriş reddedildi")) {
+            return SubscriptionBadge("Abonelik: Süresi dolmuş / pasif", P.RED)
+        }
+        if (expiry > 0L) {
+            val date = SimpleDateFormat("dd.MM.yyyy", java.util.Locale("tr", "TR")).format(Date(expiry))
+            val remaining = expiry - System.currentTimeMillis()
+            if (remaining <= 0L) {
+                return SubscriptionBadge("Abonelik bitti • $date", P.RED)
+            }
+            val dayMillis = 24L * 60L * 60L * 1000L
+            val days = (remaining + dayMillis - 1L) / dayMillis
+            val tint = if (days <= 7L) P.GOLD else P.MINT
+            return SubscriptionBadge("Bitiş: $date • $days gün kaldı", tint)
+        }
+        return if (normalized in setOf("active", "enabled", "1", "aktif")) {
+            SubscriptionBadge("Abonelik: Aktif • Bitiş tarihi bildirilmedi", P.MINT)
+        } else {
+            SubscriptionBadge("Abonelik: $status", P.MUTED)
+        }
+    }
+
+    private fun addSubscriptionLabel(
+        context: Context,
+        parent: LinearLayout,
+        profile: XtreamProfile,
+        targets: MutableMap<String, MutableList<TextView>>
+    ) {
+        val badge = subscriptionBadge(context, profile.id)
+        val label = txt(context, badge.text, 12f, badge.tint, true).apply {
+            setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
+            background = panel(context, "#1B344B", badge.tint, 10)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(context, 7) }
+        }
+        parent.addView(label)
+        targets.getOrPut(profile.id) { mutableListOf() }.add(label)
+    }
+
+    private fun refreshSubscriptionBadges(
+        context: Context,
+        profiles: List<XtreamProfile>,
+        targets: MutableMap<String, MutableList<TextView>>
+    ) {
+        val prefs = subscriptionPrefs(context)
+        val now = System.currentTimeMillis()
+        val refreshCandidates = profiles
+            .filter { now - prefs.getLong("checked:${it.id}", 0L) >= 6L * 60L * 60L * 1000L }
+            .take(6)
+
+        refreshCandidates.forEach { profile ->
+            Thread({
+                var success = false
+                try {
+                    val raw = XtreamApiCompat.requestApiText(
+                        profile.server,
+                        profile.username,
+                        profile.password,
+                        null,
+                        connectTimeoutMs = 8000,
+                        readTimeoutMs = 10000
+                    )
+                    val info = JSONObject(raw).optJSONObject("user_info")
+                        ?: throw IllegalStateException("Abonelik bilgisi bulunamadı.")
+                    val auth = info.optString("auth", "")
+                    val status = info.optString("status", "").ifBlank {
+                        when (auth) {
+                            "1" -> "Aktif"
+                            "0" -> "Giriş reddedildi"
+                            else -> "Bilinmiyor"
+                        }
+                    }
+                    val expiration = parseSubscriptionExpiry(info.opt("exp_date")?.toString().orEmpty())
+                    saveSubscriptionBadge(context, profile.id, status, expiration)
+                    success = true
+                } catch (_: Exception) {
+                    // Keep the last successful badge when a provider is temporarily unavailable.
+                }
+
+                Handler(Looper.getMainLooper()).post {
+                    val views = targets[profile.id].orEmpty()
+                    if (success) {
+                        val badge = subscriptionBadge(context, profile.id)
+                        views.forEach {
+                            it.text = badge.text
+                            it.setTextColor(col(badge.tint))
+                            it.background = panel(context, "#1B344B", badge.tint, 10)
+                        }
+                    } else if (!subscriptionPrefs(context).contains("status:${profile.id}")) {
+                        views.forEach {
+                            it.text = "Abonelik: Bilgi alınamadı"
+                            it.setTextColor(col(P.MUTED))
+                            it.background = panel(context, "#1B344B", P.BORDER, 10)
+                        }
+                    }
+                }
+            }, "XtreamSubscriptionBadge").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }
+
     private fun col(v: String) = Color.parseColor(v)
     private fun dp(c: Context, n: Int) = (n * c.resources.displayMetrics.density).toInt()
     private fun panel(c: Context, bg: String = P.CARD, border: String = P.BORDER, radius: Int = 16) =
@@ -971,11 +1110,11 @@ internal object XtreamProfileSettings {
             val border = if (focused) P.GOLD else normalBorder
             view.background = panel(
                 c,
-                if (focused) "#304A63" else normalFill,
+                if (focused) "#3A5D7B" else normalFill,
                 border,
                 radius
             ).apply {
-                setStroke(dp(c, if (focused) 3 else 1), col(border))
+                setStroke(dp(c, if (focused) 3 else 2), col(border))
             }
             if (view is TextView && normalText != null) {
                 view.setTextColor(col(if (focused) focusedText else normalText))
@@ -993,7 +1132,7 @@ internal object XtreamProfileSettings {
                 item.gravity = android.view.Gravity.CENTER_VERTICAL
                 item.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12))
                 item.minHeight = dp(c, 56)
-                tvFocus(c, item, "#172536", "#3E566F", 10, P.TEXT)
+                tvFocus(c, item, "#1D344B", "#55718D", 10, P.TEXT)
                 item.layoutParams = android.widget.AbsListView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1028,9 +1167,9 @@ internal object XtreamProfileSettings {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(c, 13), dp(c, 12), dp(c, 13), dp(c, 12))
-            background = panel(c)
+            background = panel(c, "#1C334A", "#4A6683", 14)
             isClickable = true
-            tvFocus(c, this, P.CARD, P.BORDER, 14)
+            tvFocus(c, this, "#1C334A", "#4A6683", 14)
             setOnClickListener { click() }
         }
         row.addView(txt(c, marker, 12f, "#101C29", true).apply {
@@ -1051,9 +1190,9 @@ internal object XtreamProfileSettings {
         txt(c, title, 13f, accent, true).apply {
             gravity = android.view.Gravity.CENTER
             setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9))
-            background = panel(c, P.ALT, accent, 12)
+            background = panel(c, "#263F58", accent, 12)
             isClickable = true
-            tvFocus(c, this, P.ALT, accent, 12, accent)
+            tvFocus(c, this, "#263F58", accent, 12, accent)
             setOnClickListener { click() }
         }
     private fun field(c: Context, parent: LinearLayout, caption: String, hint: String, value: String, type: Int): EditText {
@@ -1086,15 +1225,16 @@ internal object XtreamProfileSettings {
         dialog.window?.setLayout((m.widthPixels * .94f).toInt().coerceAtMost(dp(c, 760)), (m.heightPixels * .9f).toInt())
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
             setTextColor(col(P.GOLD))
-            tvFocus(c, this, "#263B51", "#7D91A8", 10, P.GOLD)
+            tvFocus(c, this, "#29445E", "#7691AD", 10, P.GOLD)
         }
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
             setTextColor(col(P.MUTED))
-            tvFocus(c, this, "#263B51", "#7D91A8", 10, P.MUTED)
+            setTextColor(col(P.TEXT))
+            tvFocus(c, this, "#29445E", "#7691AD", 10, P.TEXT)
         }
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
             setTextColor(col(P.MINT))
-            tvFocus(c, this, "#263B51", "#7D91A8", 10, P.MINT)
+            tvFocus(c, this, "#29445E", "#7691AD", 10, P.MINT)
         }
     }
 
@@ -1115,6 +1255,7 @@ internal object XtreamProfileSettings {
         XtreamSecureSync.autoSyncOnOpen(context)
         val profiles = XtreamProfileStore.all(context)
         val active = XtreamProfileStore.active(context)
+        val subscriptionTargets = mutableMapOf<String, MutableList<TextView>>()
         var dialog: AlertDialog? = null
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -1151,6 +1292,7 @@ internal object XtreamProfileSettings {
             activePanel.addView(txt(context, runCatching { URI(active.server).host }.getOrNull().orEmpty(), 13f, P.MUTED)
                 .apply { setPadding(0, dp(context, 7), 0, dp(context, 3)) })
             activePanel.addView(txt(context, "Kullanıcı: ${active.username}", 12f, P.MUTED))
+            addSubscriptionLabel(context, activePanel, active, subscriptionTargets)
         } else {
             activePanel.addView(txt(context, "Henüz profil eklenmedi", 16f, P.TEXT, true))
             activePanel.addView(txt(context, "Başlamak için bir Xtream bağlantısı ekle.", 13f, P.MUTED))
@@ -1193,6 +1335,7 @@ internal object XtreamProfileSettings {
             card.addView(txt(context, runCatching { URI(profile.server).host }.getOrNull().orEmpty(), 12f, P.MUTED)
                 .apply { setPadding(0, dp(context, 5), 0, dp(context, 2)) })
             card.addView(txt(context, "Kullanıcı: ${profile.username}", 11f, P.MUTED))
+            addSubscriptionLabel(context, card, profile, subscriptionTargets)
             val buttons = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.END
@@ -1252,12 +1395,15 @@ internal object XtreamProfileSettings {
         }
         dialog = AlertDialog.Builder(context).setView(scroll).setNegativeButton("Kapat", null).create()
         showSized(context, dialog!!)
+        val orderedProfiles = profiles.sortedByDescending { it.id == active?.id }
+        refreshSubscriptionBadges(context, orderedProfiles, subscriptionTargets)
     }
 
     private fun showProfileActions(context: Context, profile: XtreamProfile) {
         var dialog: AlertDialog? = null
         val selected = XtreamProfileStore.active(context)?.id == profile.id
         val host = runCatching { URI(profile.server).host }.getOrNull().orEmpty()
+        val subscriptionTargets = mutableMapOf<String, MutableList<TextView>>()
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 12))
@@ -1273,6 +1419,7 @@ internal object XtreamProfileSettings {
             setPadding(0, dp(context, 5), 0, dp(context, 4))
         })
         hero.addView(txt(context, host, 13f, P.MUTED))
+        addSubscriptionLabel(context, hero, profile, subscriptionTargets)
         if (selected) hero.addView(chip(context, "ŞU ANDA AKTİF", "#24584F", P.MINT))
         body.addView(hero)
         body.addView(section(context, "Bağlantı işlemleri"))
@@ -1312,6 +1459,7 @@ internal object XtreamProfileSettings {
             }
         }
         showSized(context, dialog!!)
+        refreshSubscriptionBadges(context, listOf(profile), subscriptionTargets)
     }
 
     private fun showBackupRestore(context: Context) {
@@ -1865,6 +2013,8 @@ internal object XtreamProfileSettings {
                         }.getOrDefault(expirationRaw)
                     else -> expirationRaw
                 }
+                saveSubscriptionBadge(context, profile.id, status, expirationMillis)
+
                 val remainingDays = when {
                     expirationRaw.isBlank() || expirationRaw.equals("null", true) || expirationValue == 0L ->
                         "Belirtilmiyor"
