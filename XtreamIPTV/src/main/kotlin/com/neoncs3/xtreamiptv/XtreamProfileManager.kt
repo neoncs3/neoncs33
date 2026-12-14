@@ -1312,13 +1312,12 @@ internal object XtreamProfileSettings {
                 setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
                 background = panel(context, if (isActive) "#142C38" else P.CARD,
                     if (isActive) "#36796F" else P.BORDER, 15)
+                // The card is a container: keep D-pad focus on its child action buttons.
+                // The parent used to take focus before "Aktif Et / Yönet / Sil", making
+                // those buttons unreachable with some Android TV remotes.
                 isClickable = true
-                tvFocus(
-                    context, this,
-                    if (isActive) "#142C38" else P.CARD,
-                    if (isActive) "#36796F" else P.BORDER,
-                    15
-                )
+                isFocusable = false
+                descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 setOnClickListener {
                     dialog?.dismiss()
                     showProfileActions(context, profile)
