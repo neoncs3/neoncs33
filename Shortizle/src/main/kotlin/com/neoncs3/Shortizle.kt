@@ -25,10 +25,17 @@ class Shortizle : NeonMainAPI() {
     override var sequentialMainPage = true
 
     private val requestTimeoutMs = 15_000L
+    private val playerUserAgent =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
     private val siteHeaders: Map<String, String>
         get() = neonHeaders + mapOf(
+            "User-Agent" to playerUserAgent,
             "Accept" to "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
             "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Upgrade-Insecure-Requests" to "1",
+            "Sec-Fetch-Dest" to "document",
+            "Sec-Fetch-Mode" to "navigate",
+            "Sec-Fetch-Site" to "same-origin",
             "Referer" to (mainUrl + "/")
         )
 
@@ -93,16 +100,30 @@ class Shortizle : NeonMainAPI() {
         return base + delimiter + "page=" + page
     }
 
-    private suspend fun documentFor(url: String, referer: String = mainUrl + "/"): Document? =
-        runCatching {
+    private suspend fun documentFor(url: String, referer: String = mainUrl + "/"): Document? {
+        val response = runCatching {
             app.get(
                 url,
                 headers = siteHeaders + ("Referer" to referer),
                 referer = referer,
                 timeout = requestTimeoutMs,
                 allowRedirects = true
-            ).document
+            )
         }.getOrNull()
+
+        val html = response?.takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
+            ?: neonCachedHtml(url, referer, 30_000L)
+            ?: return null
+
+        // Do not mistake a bot-check page for an empty catalogue.
+        if (
+            html.contains("cf-chl-", true) ||
+            html.contains("Just a moment...", true) ||
+            html.contains("Enable JavaScript and cookies to continue", true)
+        ) return null
+
+        return Jsoup.parse(html, url)
+    }
 
     private fun normalizeText(value: String): String =
         value.lowercase(Locale.ROOT)
@@ -166,8 +187,9 @@ class Shortizle : NeonMainAPI() {
                 add(container)
                 addAll(
                     container.select(
-                        "img, picture source, source[srcset], [data-poster], [data-image], " +
-                            "[data-bg], [data-background], [style*='background-image']"
+                        "img, picture source, source[srcset], [data-poster], [data-poster-url], " +
+                            "[data-cover], [data-thumbnail], [data-thumb], [data-image], [data-image-url], " +
+                            "[data-bg], [data-background], [style*='background']"
                     )
                 )
             }.distinct()
@@ -175,7 +197,12 @@ class Shortizle : NeonMainAPI() {
             for (node in nodes) {
                 val attributes = sequenceOf(
                     node.attr("data-poster"),
+                    node.attr("data-poster-url"),
+                    node.attr("data-cover"),
+                    node.attr("data-thumbnail"),
+                    node.attr("data-thumb"),
                     node.attr("data-image"),
+                    node.attr("data-image-url"),
                     node.attr("data-original"),
                     node.attr("data-original-src"),
                     node.attr("data-lazy-src"),
@@ -183,8 +210,10 @@ class Shortizle : NeonMainAPI() {
                     node.attr("data-lazy"),
                     node.attr("data-bg"),
                     node.attr("data-background"),
+                    node.attr("poster"),
                     firstSrcsetUrl(node.attr("data-srcset")),
                     firstSrcsetUrl(node.attr("data-lazy-srcset")),
+                    firstSrcsetUrl(node.attr("data-original-srcset")),
                     firstSrcsetUrl(node.attr("srcset")),
                     node.attr("src"),
                     node.attr("content")
@@ -227,7 +256,7 @@ class Shortizle : NeonMainAPI() {
 
     private suspend fun fillMissingPosters(
         items: List<SearchResponse>,
-        maxDetailLookups: Int = 20
+        maxDetailLookups: Int = 30
     ): List<SearchResponse> {
         var lookupsLeft = maxDetailLookups
         return items.map { item ->
@@ -484,16 +513,36 @@ class Shortizle : NeonMainAPI() {
     }
 
     private fun detailPoster(document: Document, detailUrl: String): String? {
-        val candidates = listOf(
-            document.selectFirst("meta[property=og:image]")?.attr("content"),
-            document.selectFirst("meta[name=twitter:image]")?.attr("content"),
-            document.selectFirst("meta[itemprop=image]")?.attr("content"),
-            document.selectFirst("main img")?.attr("data-poster"),
-            document.selectFirst("main img")?.attr("data-src"),
-            document.selectFirst("main img")?.attr("data-lazy-src"),
-            document.selectFirst("main img")?.attr("src")
-        )
-        return candidates.firstNotNullOfOrNull { absolute(it, detailUrl) }
+        val candidates = buildList {
+            add(document.selectFirst("meta[property=og:image]")?.attr("content"))
+            add(document.selectFirst("meta[name=twitter:image]")?.attr("content"))
+            add(document.selectFirst("meta[itemprop=image]")?.attr("content"))
+            document.select(
+                "main img, article img, picture source, img[data-poster], " +
+                    "img[data-cover], img[data-thumbnail], img[data-src], img[data-lazy-src]"
+            ).take(24).forEach { node ->
+                add(node.attr("data-poster"))
+                add(node.attr("data-poster-url"))
+                add(node.attr("data-cover"))
+                add(node.attr("data-thumbnail"))
+                add(node.attr("data-thumb"))
+                add(node.attr("data-image"))
+                add(node.attr("data-image-url"))
+                add(node.attr("data-original"))
+                add(node.attr("data-original-src"))
+                add(node.attr("data-lazy-src"))
+                add(node.attr("data-src"))
+                add(node.attr("src"))
+                add(firstSrcsetUrl(node.attr("data-srcset")))
+                add(firstSrcsetUrl(node.attr("srcset")))
+                add(node.attr("content"))
+                val background = Regex("""(?i)url\\(['"]?([^'")]+)""")
+                    .find(node.attr("style"))?.groupValues?.getOrNull(1)
+                add(background)
+            }
+        }
+        return candidates.firstNotNullOfOrNull { usablePoster(it, detailUrl) }
+            ?: posterFrom(document.body(), detailUrl)
     }
 
     private fun detailPlot(document: Document): String? {
@@ -589,27 +638,65 @@ class Shortizle : NeonMainAPI() {
         return neonEnrichResponse(response, document, pageUrl)
     }
 
+    private fun mediaUrlsFromText(raw: String, baseUrl: String): List<String> {
+        val text = raw
+            .replace("\\/", "/")
+            .replace("\\u002F", "/")
+            .replace("\\u003A", ":")
+            .replace("\\u0026", "&")
+            .replace("&amp;", "&")
+            .replace("&#x2F;", "/")
+            .replace("\\\"", "\"")
+
+        val results = LinkedHashSet<String>()
+        results.addAll(neonExtractMediaUrls(text))
+
+        // Some players expose signed HLS manifests as API routes without a protocol prefix.
+        val apiManifestPattern = Regex(
+            """(?i)(?:https?:)?//[a-z0-9.-]+/api/v\\d+/media/[^"'<>\s\\x60]+?/(?:master|index|playlist)\\.m3u8(?:\\?[^"'<>\s\\x60]+)?|(?<![:/])(?:[a-z0-9-]+\\.)+[a-z]{2,}/api/v\\d+/media/[^"'<>\s\\x60]+?/(?:master|index|playlist)\\.m3u8(?:\\?[^"'<>\s\\x60]+)?"""
+        )
+        apiManifestPattern.findAll(text).forEach { match ->
+            val rawUrl = match.value.trimEnd('"', '\\'', ')', ']', '}', ',', ';')
+            val candidate = if (rawUrl.startsWith("http", true) || rawUrl.startsWith("//")) {
+                rawUrl
+            } else {
+                "https://$rawUrl"
+            }
+            val normalized = neonNormalizeUrl(candidate, baseUrl)
+            if (neonIsMediaUrl(normalized)) results.add(normalized)
+        }
+        return results.toList()
+    }
+
     private fun playerUrlsFromText(raw: String, baseUrl: String): List<String> {
         val text = raw
             .replace("\\/", "/")
+            .replace("\\u002F", "/")
+            .replace("\\u003A", ":")
             .replace("\\u0026", "&")
             .replace("&amp;", "&")
             .replace("\\\"", "\"")
 
         val keyPattern = Regex(
-            """(?is)["']?(?:src|file|file_url|source|source_url|url|embed|embed_url|iframe|iframe_url|video_url|video_src|videourl|play_url|playurl|player_url|playerurl|hls|hls_url|playlist|stream|stream_url|media_url|manifest|playback_url|content_url)["']?\s*[:=]\s*["']([^"'<>\s]+)["']"""
+            """(?is)["']?(?:src|file|file_url|source|source_url|url|embed|embed_url|iframe|iframe_url|video_url|video_src|videourl|play_url|playurl|player_url|playerurl|hls|hls_url|playlist|playlist_url|playlisturl|master|master_url|m3u8|m3u8_url|m3u8url|stream|stream_url|media|media_url|mediaurl|manifest|manifest_url|playback_url|playbackurl|content_url|sourceurl)["']?\\s*[:=]\\s*["']([^"'< >\\s]+)["']"""
         )
-        return keyPattern.findAll(text)
-            .mapNotNull { match ->
-                val value = neonNormalizeUrl(match.groupValues[1], baseUrl)
-                    .trimEnd('"', '\'', ')', ']', '}', ',', ';')
-                val uri = runCatching { URI(value) }.getOrNull() ?: return@mapNotNull null
-                if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) null
-                else value
+        val results = LinkedHashSet<String>()
+        results.addAll(mediaUrlsFromText(text, baseUrl))
+        keyPattern.findAll(text).forEach { match ->
+            val value = neonNormalizeUrl(match.groupValues[1], baseUrl)
+                .trimEnd('"', '\\'', ')', ']', '}', ',', ';')
+            val uri = runCatching { URI(value) }.getOrNull() ?: return@forEach
+            if (uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+                if (neonIsMediaUrl(value)) {
+                    results.add(value)
+                } else if (
+                    uri.path.orEmpty().contains("/api/", true) ||
+                    listOf("player", "embed", "stream", "video", "media", "watch", "play")
+                        .any(uri.path.orEmpty().lowercase()::contains)
+                ) results.add(value)
             }
-            .distinct()
-            .take(100)
-            .toList()
+        }
+        return results.take(120)
     }
 
     override suspend fun loadLinks(
@@ -637,17 +724,19 @@ class Shortizle : NeonMainAPI() {
 
         // Shortizle can keep its selected episode source in lazy iframe attributes,
         // embedded JSON, or an external player bundle instead of a direct <video> tag.
-        val html = neonCachedHtml(mediaPage, referer, 45_000L) ?: return false
+        val html = documentFor(mediaPage, referer)?.html()
+            ?: neonCachedHtml(mediaPage, referer, 45_000L)
+            ?: return false
         val document = Jsoup.parse(html, mediaPage)
         val candidates = linkedSetOf<String>()
         candidates.addAll(neonExtractPlayerCandidates(document, mediaPage))
-        candidates.addAll(neonExtractMediaUrls(html))
+        candidates.addAll(mediaUrlsFromText(html, mediaPage))
 
         document.select("script:not([src]), script[type*=json], [data-player], [data-config], [data-state]")
             .forEach { node ->
                 val block = node.data().ifBlank { node.html() }
                 candidates.addAll(playerUrlsFromText(block, mediaPage))
-                candidates.addAll(neonExtractMediaUrls(block))
+                candidates.addAll(mediaUrlsFromText(block, mediaPage))
             }
 
         val scripts = document.select("script[src]")
@@ -660,7 +749,7 @@ class Shortizle : NeonMainAPI() {
                     it.contains("ads", true)
             }
             .distinct()
-            .take(6)
+            .take(12)
 
         for (scriptUrl in scripts) {
             val body = runCatching {
@@ -673,7 +762,7 @@ class Shortizle : NeonMainAPI() {
                 ).takeIf { it.isSuccessful }?.text
             }.getOrNull().orEmpty()
             if (body.isBlank()) continue
-            candidates.addAll(neonExtractMediaUrls(body))
+            candidates.addAll(mediaUrlsFromText(body, scriptUrl))
             candidates.addAll(playerUrlsFromText(body, scriptUrl))
         }
 
