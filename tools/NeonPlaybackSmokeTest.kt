@@ -53,6 +53,7 @@ class NeonPlaybackSmokeTest {
         // Check DiziDad's actual LoadResponse episode poster data and fetch a few image URLs
         // through the same HTTP client/User-Agent as the installed CloudStream app.
         val posterOnly: Boolean = false,
+        val catalogPosterOnly: Boolean = false,
         val directLive: Boolean = false,
     )
     data class Result(
@@ -393,7 +394,13 @@ class NeonPlaybackSmokeTest {
         Target("SinemaCX", listOf("Inception", "Interstellar", "The Batman")),
         Target("WebDramaTurkey", listOf("Squid Game", "Moving", "Alchemy of Souls")),
         Target(
-            name = "Shortizle • İblis Öğretmenimi Ehlileştirdim",
+            name = "Shortizle • Aksiyon afiş testi",
+            queries = emptyList(),
+            catalogPosterOnly = true,
+            apiName = "NeonHub",
+        ),
+        Target(
+            name = "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
             queries = listOf("İblis Öğretmenimi Ehlileştirdim"),
             directUrls = listOf("https://shortizle.com/icerik/iblis-ogretmenimi-ehlilestirdim-he6p"),
             apiName = "NeonHub",
@@ -1019,6 +1026,55 @@ class NeonPlaybackSmokeTest {
         )
     }
 
+    private suspend fun testShortizleCatalogPosters(
+        api: MainAPI,
+        target: Target,
+    ): Result {
+        val page = api.mainPage.firstOrNull {
+            it.name.contains("Shortizle", true) && it.name.contains("Aksiyon", true)
+        } ?: return Result(
+            target.name,
+            "FAIL",
+            error = "NeonHub içinde Shortizle • Aksiyon kategori bölümü bulunamadı veya kapalı.",
+        )
+
+        val cards = runCatching {
+            api.getMainPage(
+                1,
+                MainPageRequest(page.name, page.data, page.horizontalImages),
+            )?.items?.flatMap { it.list }.orEmpty()
+        }.getOrElse {
+            return Result(target.name, "FAIL", error = "Aksiyon kategorisi yüklenemedi: " + err(it))
+        }
+
+        if (cards.isEmpty()) {
+            return Result(target.name, "FAIL", error = "Aksiyon kategorisi boş döndü.")
+        }
+
+        val withPoster = cards.count { !it.posterUrl.isNullOrBlank() }
+        val missing = cards.filter { it.posterUrl.isNullOrBlank() }
+            .take(6)
+            .joinToString { it.name }
+        val ok = withPoster == cards.size
+        val error = if (ok) null else
+            "Poster bulunan: " + withPoster + "/" + cards.size +
+                ". Afişi eksik örnekler: " + missing
+
+        Log.i(
+            "NEON_PLAYBACK",
+            "Shortizle poster scan cards=" + cards.size +
+                " posters=" + withPoster +
+                " missing=" + (cards.size - withPoster),
+        )
+        return Result(
+            provider = target.name,
+            status = if (ok) "PASS" else "FAIL",
+            item = "Aksiyon",
+            links = withPoster,
+            error = error,
+        )
+    }
+
     private suspend fun testProvider(
         context: Context,
         target: Target,
@@ -1038,6 +1094,9 @@ class NeonPlaybackSmokeTest {
         // Do not short-circuit it based on a generic homepage probe.
         if (target.posterOnly) {
             return testPosterUrls(context, api, target)
+        }
+        if (target.catalogPosterOnly) {
+            return testShortizleCatalogPosters(api, target)
         }
 
         // Probe the provider origin before attributing an empty video-link list to the
@@ -1281,16 +1340,22 @@ class NeonPlaybackSmokeTest {
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .toSet()
-        val activeTargets = if (requestedProviders.isEmpty()) {
-            allAvailableTargets
-        } else {
-            allAvailableTargets.filter { (it.apiName ?: it.name) in requestedProviders }
-        }
+        val requestedTargets = InstrumentationRegistry.getArguments()
+            .getString("targets")
+            .orEmpty()
+            .split("|")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val activeTargets = allAvailableTargets
+            .filter { requestedProviders.isEmpty() || (it.apiName ?: it.name) in requestedProviders }
+            .filter { requestedTargets.isEmpty() || it.name in requestedTargets }
         if (activeTargets.isEmpty()) {
             throw AssertionError("İstenen provider testi bulunamadı: " + requestedProviders.joinToString(","))
         }
         println("NEON_PLAYBACK_FILTER providers=" +
-            (requestedProviders.ifEmpty { setOf("ALL") }).joinToString(","))
+            (requestedProviders.ifEmpty { setOf("ALL") }).joinToString(",") +
+            " targets=" + (requestedTargets.ifEmpty { setOf("ALL") }).joinToString("|"))
         val autoTargets = activeTargets.filter { it.pluginInternalName != null }
         println(
             "NEON_AUTO_PROVIDERS count=" + autoTargets.size +
