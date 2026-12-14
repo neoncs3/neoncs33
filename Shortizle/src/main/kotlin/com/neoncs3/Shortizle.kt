@@ -1,6 +1,7 @@
 package com.neoncs3
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -21,6 +22,7 @@ class Shortizle : NeonMainAPI() {
     override var lang = "tr"
     override val hasMainPage = true
     override val hasQuickSearch = true
+    override val usesWebView = true
     override val supportedTypes = setOf(TvType.TvSeries)
     override var sequentialMainPage = true
 
@@ -702,6 +704,61 @@ class Shortizle : NeonMainAPI() {
         return results.take(120)
     }
 
+    private suspend fun resolveWithBrowser(
+        mediaPage: String,
+        referer: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val apiManifest = Regex(
+            """(?i)^https?://[^/]+/api/v\d+/media/.+/(?:master|index|playlist)\.m3u8(?:\?.*)?$"""
+        )
+        val anyHls = Regex("""(?i)^https?://[^/]+/.+\.m3u8(?:\?.*)?$""")
+        val resolver = WebViewResolver(
+            interceptUrl = apiManifest,
+            additionalUrls = listOf(anyHls),
+            userAgent = null,
+            useOkhttp = false,
+            timeout = 45_000L
+        )
+
+        val captured = runCatching {
+            resolver.resolveUsingWebView(
+                url = mediaPage,
+                referer = referer,
+                headers = siteHeaders,
+                method = "GET"
+            ) { false }
+        }.getOrNull() ?: return false
+
+        val requests = (listOfNotNull(captured.first) + captured.second)
+            .distinctBy { it.url.toString() }
+        val request = requests.firstOrNull { apiManifest.matches(it.url.toString()) }
+            ?: requests.firstOrNull { anyHls.matches(it.url.toString()) }
+            ?: return false
+
+        // Keep the fresh signed URL exactly as the browser requested it. Never cache
+        // or synthesize the opaque media token, which may expire or be session-bound.
+        val requestHeaders = linkedMapOf<String, String>()
+        request.headers.names().forEach { header ->
+            request.header(header)?.let { requestHeaders[header] = it }
+        }
+        requestHeaders.putIfAbsent("User-Agent", playerUserAgent)
+        requestHeaders["Referer"] = request.header("Referer") ?: mediaPage
+
+        callback(
+            newExtractorLink(
+                source = name,
+                name = "$name • HLS",
+                url = request.url.toString(),
+                type = ExtractorLinkType.M3U8
+            ) {
+                this.referer = requestHeaders["Referer"] ?: mediaPage
+                this.headers = requestHeaders
+            }
+        )
+        return true
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -787,13 +844,18 @@ class Shortizle : NeonMainAPI() {
                         "watch", "play", "source", "manifest").any(path::contains))
         }
 
-        return neonResolveLinkCandidates(
-            playerCandidates,
+        val resolved = neonResolveLinkCandidates(
+            playerCandidates.take(24),
             sourceName = name,
             subtitleCallback = subtitleCallback,
             callback = callback,
             maxDepth = 5,
             referer = mediaPage
         )
+        if (resolved) return true
+
+        // Some providers build the signed HLS API URL only after JavaScript runs.
+        // Let CloudStream's WebView observe the actual network request in that case.
+        return resolveWithBrowser(mediaPage, referer, callback)
     }
 }
