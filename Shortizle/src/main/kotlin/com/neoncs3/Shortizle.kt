@@ -281,6 +281,7 @@ class Shortizle : NeonMainAPI() {
             } else {
                 newTvSeriesSearchResponse(item.name, item.url, TvType.TvSeries) {
                     posterUrl = poster
+                    posterHeaders = siteHeaders + ("Referer" to (mainUrl + "/"))
                 }
             }
         }
@@ -297,6 +298,7 @@ class Shortizle : NeonMainAPI() {
                 val poster = posterFrom(anchor, base)
                 newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
                     posterUrl = poster
+                    posterHeaders = siteHeaders + ("Referer" to (mainUrl + "/"))
                 }
             }
             .distinctBy { it.url }
@@ -630,6 +632,7 @@ class Shortizle : NeonMainAPI() {
             episodes
         ) {
             posterUrl = poster
+            posterHeaders = siteHeaders + ("Referer" to (mainUrl + "/"))
             this.plot = plot
             this.tags = tags
             detailScore(document)?.let { score = Score.from10(it) }
