@@ -6,6 +6,8 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.json.JSONTokener
+import java.util.concurrent.atomic.AtomicReference
 import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
@@ -122,6 +124,52 @@ class Shortizle : NeonMainAPI() {
             html.contains("cf-chl-", true) ||
             html.contains("Just a moment...", true) ||
             html.contains("Enable JavaScript and cookies to continue", true)
+        ) return null
+
+        return Jsoup.parse(html, url)
+    }
+
+    private suspend fun browserDocument(
+        url: String,
+        referer: String = mainUrl + "/"
+    ): Document? {
+        val capturedHtml = AtomicReference<String?>(null)
+        val browserHeaders = siteHeaders.toMutableMap().apply {
+            // Let Android WebView use its real Chrome user agent for JavaScript challenges.
+            remove("User-Agent")
+        }
+        val resolver = WebViewResolver(
+            interceptUrl = Regex("""(?!)"""),
+            userAgent = null,
+            useOkhttp = false,
+            script = "document.documentElement ? document.documentElement.outerHTML : ''",
+            scriptCallback = { encoded ->
+                val html = runCatching {
+                    JSONTokener(encoded).nextValue() as? String
+                }.getOrNull()
+                if (!html.isNullOrBlank()) capturedHtml.set(html)
+            },
+            timeout = 12_000L
+        )
+
+        runCatching {
+            resolver.resolveUsingWebView(
+                url = url,
+                referer = referer,
+                headers = browserHeaders,
+                method = "GET"
+            ) { false }
+        }
+
+        val html = capturedHtml.get()?.takeIf {
+            it.contains("<html", true) || it.contains("<body", true)
+        } ?: return null
+
+        if (
+            html.contains("cf-chl-", true) ||
+            html.contains("Just a moment...", true) ||
+            html.contains("Enable JavaScript and cookies to continue", true) ||
+            html.contains("verify you are human", true)
         ) return null
 
         return Jsoup.parse(html, url)
@@ -271,6 +319,7 @@ class Shortizle : NeonMainAPI() {
             } else {
                 lookupsLeft--
                 val detail = documentFor(item.url, mainUrl + "/")
+                ?: browserDocument(item.url, mainUrl + "/")
                 val contentRoot = detail?.selectFirst("main, article") ?: detail?.body()
                 val resolved = detail?.let { detailPoster(it, item.url) }
                     ?: contentRoot?.let { posterFrom(it, item.url) }
@@ -311,11 +360,13 @@ class Shortizle : NeonMainAPI() {
         request: MainPageRequest
     ): HomePageResponse {
         val url = pageUrl(request.data, page)
-        val document = documentFor(url) ?: return newHomePageResponse(
-            request.name,
-            emptyList(),
-            false
-        )
+        val document = documentFor(url)
+            ?: browserDocument(url)
+            ?: return newHomePageResponse(
+                request.name,
+                emptyList(),
+                false
+            )
 
         val items = fillMissingPosters(parseCards(document))
         val lastPage = document.select("a[href*='page=']")
@@ -599,7 +650,7 @@ class Shortizle : NeonMainAPI() {
         val pageUrl = absolute(url, mainUrl) ?: return null
         if (!pageUrl.contains("/icerik/")) return null
 
-        val document = documentFor(pageUrl) ?: return null
+        val document = documentFor(pageUrl) ?: browserDocument(pageUrl) ?: return null
         val title = sequenceOf(
             document.selectFirst("h1")?.text(),
             document.selectFirst("meta[property=og:title]")?.attr("content"),
@@ -713,6 +764,9 @@ class Shortizle : NeonMainAPI() {
             """(?i)^https?://[^/]+/api/v\d+/media/.+/(?:master|index|playlist)\.m3u8(?:\?.*)?$"""
         )
         val anyHls = Regex("""(?i)^https?://[^/]+/.+\.m3u8(?:\?.*)?$""")
+        val browserHeaders = siteHeaders.toMutableMap().apply {
+            remove("User-Agent")
+        }
         val resolver = WebViewResolver(
             interceptUrl = apiManifest,
             additionalUrls = listOf(anyHls),
@@ -725,7 +779,7 @@ class Shortizle : NeonMainAPI() {
             resolver.resolveUsingWebView(
                 url = mediaPage,
                 referer = referer,
-                headers = siteHeaders,
+                headers = browserHeaders,
                 method = "GET"
             ) { false }
         }.getOrNull() ?: return false
@@ -742,7 +796,10 @@ class Shortizle : NeonMainAPI() {
         request.headers.names().forEach { header ->
             request.header(header)?.let { requestHeaders[header] = it }
         }
-        requestHeaders.putIfAbsent("User-Agent", playerUserAgent)
+        requestHeaders.putIfAbsent(
+            "User-Agent",
+            WebViewResolver.webViewUserAgent ?: playerUserAgent
+        )
         requestHeaders["Referer"] = request.header("Referer") ?: mediaPage
 
         callback(
