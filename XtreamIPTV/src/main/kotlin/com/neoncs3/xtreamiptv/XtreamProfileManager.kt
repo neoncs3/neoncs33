@@ -1351,6 +1351,10 @@ internal object XtreamProfileSettings {
                 dialog?.dismiss()
                 showProfileActions(context, profile)
             })
+            buttons.addView(miniButton(context, "Sil", P.RED) {
+                dialog?.dismiss()
+                confirmDelete(context, profile)
+            })
             card.addView(buttons)
             body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 9) })
         }
@@ -2535,9 +2539,19 @@ internal object XtreamProfileSettings {
     }
 
     private fun confirmDelete(context: Context, profile: XtreamProfile) {
+        val host = runCatching { URI(profile.server).host }.getOrNull().orEmpty()
+        val isActive = XtreamProfileStore.activeId(context) == profile.id
+        val message = buildString {
+            append("Profil: ").append(profile.name)
+            if (host.isNotBlank()) append("\nSunucu: ").append(host)
+            append("\nKullanıcı: ").append(profile.username)
+            if (isActive) append("\n\nBu şu anda aktif kullanılan profildir.")
+            append("\n\nBu profil ve cihazda saklanan giriş bilgileri silinecek.")
+            append("\nAyrı kaydedilmiş M3U listelerin silinmeyecek.")
+        }
         AlertDialog.Builder(context)
             .setTitle("Profil silinsin mi?")
-            .setMessage("\"${profile.name}\" hesabı ve cihazda saklanan giriş bilgileri silinecek.")
+            .setMessage(message)
             .setPositiveButton("Sil") { _, _ ->
                 XtreamProfileStore.delete(context, profile.id)
                 Toast.makeText(context, "Profil silindi", Toast.LENGTH_SHORT).show()
