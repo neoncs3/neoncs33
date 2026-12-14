@@ -536,7 +536,7 @@ class Shortizle : NeonMainAPI() {
                 add(firstSrcsetUrl(node.attr("data-srcset")))
                 add(firstSrcsetUrl(node.attr("srcset")))
                 add(node.attr("content"))
-                val background = Regex("""(?i)url\\(['"]?([^'")]+)""")
+                val background = Regex("""(?i)url\(['"]?([^'")]+)""")
                     .find(node.attr("style"))?.groupValues?.getOrNull(1)
                 add(background)
             }
@@ -653,10 +653,10 @@ class Shortizle : NeonMainAPI() {
 
         // Some players expose signed HLS manifests as API routes without a protocol prefix.
         val apiManifestPattern = Regex(
-            """(?i)(?:https?:)?//[a-z0-9.-]+/api/v\\d+/media/[^"'<>\s\\x60]+?/(?:master|index|playlist)\\.m3u8(?:\\?[^"'<>\s\\x60]+)?|(?<![:/])(?:[a-z0-9-]+\\.)+[a-z]{2,}/api/v\\d+/media/[^"'<>\s\\x60]+?/(?:master|index|playlist)\\.m3u8(?:\\?[^"'<>\s\\x60]+)?"""
+            """(?i)(?:https?:)?//[a-z0-9.-]+/api/v\d+/media/[^"'<>\s\x60]+?/(?:master|index|playlist)\.m3u8(?:\?[^"'<>\s\x60]+)?|(?<![:/])(?:[a-z0-9-]+\.)+[a-z]{2,}/api/v\d+/media/[^"'<>\s\x60]+?/(?:master|index|playlist)\.m3u8(?:\?[^"'<>\s\x60]+)?"""
         )
         apiManifestPattern.findAll(text).forEach { match ->
-            val rawUrl = match.value.trimEnd('"', '\\'', ')', ']', '}', ',', ';')
+            val rawUrl = match.value.trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
             val candidate = if (rawUrl.startsWith("http", true) || rawUrl.startsWith("//")) {
                 rawUrl
             } else {
@@ -678,13 +678,13 @@ class Shortizle : NeonMainAPI() {
             .replace("\\\"", "\"")
 
         val keyPattern = Regex(
-            """(?is)["']?(?:src|file|file_url|source|source_url|url|embed|embed_url|iframe|iframe_url|video_url|video_src|videourl|play_url|playurl|player_url|playerurl|hls|hls_url|playlist|playlist_url|playlisturl|master|master_url|m3u8|m3u8_url|m3u8url|stream|stream_url|media|media_url|mediaurl|manifest|manifest_url|playback_url|playbackurl|content_url|sourceurl)["']?\\s*[:=]\\s*["']([^"'< >\\s]+)["']"""
+            """(?is)["']?(?:src|file|file_url|source|source_url|url|embed|embed_url|iframe|iframe_url|video_url|video_src|videourl|play_url|playurl|player_url|playerurl|hls|hls_url|playlist|playlist_url|playlisturl|master|master_url|m3u8|m3u8_url|m3u8url|stream|stream_url|media|media_url|mediaurl|manifest|manifest_url|playback_url|playbackurl|content_url|sourceurl)["']?\s*[:=]\s*["']([^"'<>\s]+)["']"""
         )
         val results = LinkedHashSet<String>()
         results.addAll(mediaUrlsFromText(text, baseUrl))
         keyPattern.findAll(text).forEach { match ->
             val value = neonNormalizeUrl(match.groupValues[1], baseUrl)
-                .trimEnd('"', '\\'', ')', ']', '}', ',', ';')
+                .trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
             val uri = runCatching { URI(value) }.getOrNull() ?: return@forEach
             if (uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
                 if (neonIsMediaUrl(value)) {
