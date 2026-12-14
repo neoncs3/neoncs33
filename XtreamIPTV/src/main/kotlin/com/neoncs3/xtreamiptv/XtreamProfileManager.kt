@@ -1356,6 +1356,15 @@ internal object XtreamProfileSettings {
                 confirmDelete(context, profile)
             })
             card.addView(buttons)
+            card.addView(
+                miniButton(context, "Ana Sayfa Kategorilerini Yönet", P.MINT) {
+                    dialog?.dismiss()
+                    showHomeCategorySettings(context, profile.id)
+                },
+                LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = dp(context, 9)
+                }
+            )
             body.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 9) })
         }
 
@@ -1365,10 +1374,6 @@ internal object XtreamProfileSettings {
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 4) })
 
         body.addView(section(context, "Ayarlar ve araçlar"))
-        body.addView(menuCard(context, "TV", "Ana Sayfa Kategorileri", "Görünecek canlı TV gruplarını seç", P.MINT) {
-            dialog?.dismiss()
-            showHomeCategorySettings(context)
-        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
         body.addView(menuCard(context, "M3U", "M3U Kanallarım", "Elle eklenen kanalları yönet", P.GOLD) {
             dialog?.dismiss()
             showM3uManager(context)
@@ -1590,9 +1595,13 @@ internal object XtreamProfileSettings {
             .show()
     }
 
-    private fun showHomeCategorySettings(context: Context) {
+    private fun showHomeCategorySettings(context: Context, profileId: String? = null) {
         val categories = LinkedHashMap<String, String>()
-        val profile = XtreamProfileStore.active(context)
+        val profile = if (profileId.isNullOrBlank()) {
+            XtreamProfileStore.active(context)
+        } else {
+            XtreamProfileStore.byId(context, profileId)
+        }
         val cachedXtream = profile?.let {
             XtreamHomeCategoryStore.cachedXtream(context, it.id)
         }.orEmpty()
