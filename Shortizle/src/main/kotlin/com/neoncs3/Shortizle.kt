@@ -1,6 +1,7 @@
 package com.neoncs3
 
 import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
@@ -69,14 +70,19 @@ class Shortizle : NeonMainAPI() {
         "Yetişkin" to "yetiskin"
     )
 
-    override val mainPage = mainPageOf(
-        (mainUrl + "/") to "Öne Çıkanlar",
-        (mainUrl + "/koleksiyonlar") to "Tüm Koleksiyonlar",
-        (mainUrl + "/yeni-cikanlar") to "Yeni Çıkanlar",
-        (mainUrl + "/trendler") to "Trendler",
-        (mainUrl + "/siralama") to "Sıralama"
-    ) + genrePages.map { item ->
-        (mainUrl + "/kategori/" + item.second) to item.first
+    override val mainPage = buildList {
+        addAll(
+            mainPageOf(
+                (mainUrl + "/") to "Öne Çıkanlar",
+                (mainUrl + "/koleksiyonlar") to "Tüm Koleksiyonlar",
+                (mainUrl + "/yeni-cikanlar") to "Yeni Çıkanlar",
+                (mainUrl + "/trendler") to "Trendler",
+                (mainUrl + "/siralama") to "Sıralama"
+            )
+        )
+        genrePages.forEach { item ->
+            addAll(mainPageOf((mainUrl + "/kategori/" + item.second) to item.first))
+        }
     }
 
     private fun pageUrl(base: String, page: Int): String {
