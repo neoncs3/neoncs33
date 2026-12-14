@@ -786,7 +786,13 @@ class Shortizle : NeonMainAPI() {
         // embedded JSON, or an external player bundle instead of a direct <video> tag.
         val html = documentFor(mediaPage, referer)?.html()
             ?: neonCachedHtml(mediaPage, referer, 45_000L)
-            ?: return false
+
+        // A 403 or a JavaScript challenge can make ordinary HTTP return no HTML.
+        // Do not exit before the browser-based request sniffer gets a chance.
+        if (html.isNullOrBlank()) {
+            return resolveWithBrowser(mediaPage, referer, callback)
+        }
+
         val document = Jsoup.parse(html, mediaPage)
         val candidates = linkedSetOf<String>()
         candidates.addAll(neonExtractPlayerCandidates(document, mediaPage))
