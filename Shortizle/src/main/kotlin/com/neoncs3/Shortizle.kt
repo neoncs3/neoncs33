@@ -309,6 +309,7 @@ class Shortizle : NeonMainAPI() {
         maxDetailLookups: Int = 30
     ): List<SearchResponse> {
         var lookupsLeft = maxDetailLookups
+        var browserLookupsLeft = 3
         return items.map { item ->
             if (!item.posterUrl.isNullOrBlank() || lookupsLeft <= 0) return@map item
 
@@ -318,8 +319,13 @@ class Shortizle : NeonMainAPI() {
                 cached.takeIf { it.isNotBlank() && it != "-" }
             } else {
                 lookupsLeft--
-                val detail = documentFor(item.url, mainUrl + "/")
-                ?: browserDocument(item.url, mainUrl + "/")
+                val detail = documentFor(item.url, mainUrl + "/") ?: run {
+                    if (browserLookupsLeft <= 0) null
+                    else {
+                        browserLookupsLeft--
+                        browserDocument(item.url, mainUrl + "/")
+                    }
+                }
                 val contentRoot = detail?.selectFirst("main, article") ?: detail?.body()
                 val resolved = detail?.let { detailPoster(it, item.url) }
                     ?: contentRoot?.let { posterFrom(it, item.url) }
