@@ -2,21 +2,21 @@
   "results": [
     {
       "provider": "Canlı Radyo Dinle • Radyo D",
-      "status": "PASS",
+      "status": "FAIL",
       "query": null,
       "item": "Canlı Radyo Dinle • Radyo D",
-      "links": 1,
-      "positionMs": 1693,
-      "error": null
+      "links": 0,
+      "positionMs": 0,
+      "error": "loadLinks=false. Aday denemeleri: doğrudan: Canlı Radyo Dinle • Radyo D -> bağlantı yok (loadLinks=false)"
     },
     {
       "provider": "Canlı Radyo Dinle • Radyo Türkü sayfa testi",
-      "status": "PASS",
+      "status": "FAIL",
       "query": null,
       "item": "Canlı Radyo Dinle • Radyo Türkü sayfa testi",
-      "links": 1,
-      "positionMs": 1764,
-      "error": null
+      "links": 0,
+      "positionMs": 0,
+      "error": "loadLinks=false. Aday denemeleri: doğrudan: Canlı Radyo Dinle • Radyo Türkü sayfa testi -> bağlantı yok (loadLinks=false)"
     },
     {
       "provider": "Canlı Radyo Dinle • RadyoBir sayfa testi",
@@ -38,12 +38,12 @@
     },
     {
       "provider": "Canlı Radyo Dinle • Tutku Radyo sayfa testi",
-      "status": "PASS",
+      "status": "FAIL",
       "query": null,
       "item": "Canlı Radyo Dinle • Tutku Radyo sayfa testi",
-      "links": 1,
-      "positionMs": 1987,
-      "error": null
+      "links": 0,
+      "positionMs": 0,
+      "error": "loadLinks=false. Aday denemeleri: doğrudan: Canlı Radyo Dinle • Tutku Radyo sayfa testi -> bağlantı yok (loadLinks=false)"
     },
     {
       "provider": "Canlı Radyo Dinle • Radyo Ankara sayfa testi",
@@ -65,12 +65,12 @@
     },
     {
       "provider": "Canlı Radyo Dinle • Kemençe FM sayfa testi",
-      "status": "PASS",
+      "status": "FAIL",
       "query": null,
       "item": "Canlı Radyo Dinle • Kemençe FM sayfa testi",
-      "links": 1,
-      "positionMs": 1604,
-      "error": null
+      "links": 0,
+      "positionMs": 0,
+      "error": "loadLinks=false. Aday denemeleri: doğrudan: Canlı Radyo Dinle • Kemençe FM sayfa testi -> bağlantı yok (loadLinks=false)"
     },
     {
       "provider": "Canlı Radyo • Radyo D HLS oturum testi",
@@ -78,7 +78,7 @@
       "query": null,
       "item": "Canlı Radyo • Radyo D HLS oturum testi",
       "links": 1,
-      "positionMs": 1756,
+      "positionMs": 1786,
       "error": null
     },
     {
@@ -87,7 +87,7 @@
       "query": null,
       "item": "Canlı Radyo • SlowTürk HLS UserCode testi",
       "links": 1,
-      "positionMs": 1871,
+      "positionMs": 1621,
       "error": null
     },
     {
@@ -114,7 +114,7 @@
       "query": null,
       "item": "Canlı Radyo • Kral Pop HLS oturum testi",
       "links": 1,
-      "positionMs": 1764,
+      "positionMs": 1634,
       "error": null
     },
     {
@@ -123,7 +123,7 @@
       "query": null,
       "item": "Canlı Radyo • Kral FM HLS doğrudan test",
       "links": 1,
-      "positionMs": 1898,
+      "positionMs": 1750,
       "error": null
     },
     {
@@ -132,7 +132,7 @@
       "query": null,
       "item": "Canlı Radyo • Alem FM MP3 doğrudan test",
       "links": 1,
-      "positionMs": 1852,
+      "positionMs": 1604,
       "error": null
     },
     {
@@ -141,17 +141,17 @@
       "query": null,
       "item": "Canlı Radyo • Baba Radyo Icecast MP3 doğrudan test",
       "links": 1,
-      "positionMs": 1683,
+      "positionMs": 1726,
       "error": null
     },
     {
       "provider": "Canlı Radyo Dinle • Baba Radyo sayfa testi",
-      "status": "PASS",
+      "status": "FAIL",
       "query": null,
       "item": "Canlı Radyo Dinle • Baba Radyo sayfa testi",
-      "links": 1,
-      "positionMs": 1606,
-      "error": null
+      "links": 0,
+      "positionMs": 0,
+      "error": "loadLinks=false. Aday denemeleri: doğrudan: Canlı Radyo Dinle • Baba Radyo sayfa testi -> bağlantı yok (loadLinks=false)"
     },
     {
       "provider": "NewTVLive • canlı yayın testi",
@@ -163,7 +163,7 @@
       "error": "ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403. Aday denemeleri: TRT: TRT Spor TR -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); Spor: A Spor Turkey -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); Spor: A Sport PK -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); Spor: Abu Dhabi Sports 1 Premium -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); beIN: beIN Sports 1 Arabic -> oynatma başarısız (ExoPlaybackException: Source error <- InvalidResponseCodeException: Response code: 403); beIN: beIN SPORTS 1 France -> o"
     }
   ],
-  "pass": 11,
+  "pass": 6,
   "blocked": 3,
-  "fail": 4
+  "fail": 9
 }
