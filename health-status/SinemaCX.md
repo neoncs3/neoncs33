@@ -1,14 +1,14 @@
-# 🟢 SinemaCX
+# 🔴 SinemaCX
 
 Kodda kayıtlı domain: https://sinemacc.com
 
 Son HTTP URL: https://sinemacc.com
 
-HTTP: ✅ 200
+HTTP: ❌ 522
 
 Anti-bot engeli: hayır
 
-Sayfa başlığı: Film izle | Türkçe Dublaj HD Yabancı Filmler | Sinema CC
+Sayfa başlığı: sinemacc.com | 522: Connection timed out
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
