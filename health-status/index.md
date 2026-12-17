@@ -20,14 +20,14 @@ Bu rapor tools/provider_health.py tarafından otomatik güncellenir.
 | **Dizigecesi** | 🟡 | https://dizigecesi.com | https://dizigecesi.com | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **DiziPal** | 🟡 | https://dizipal1586.com | https://dizipal1605.com | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **Dramadizilerim** | 🟢 | https://dramadizilerim.com | https://dramadizilerim1.com | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
-| **FilmModu** | 🟡 | https://www.filmmodu.one | https://www.filmmodu.one | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
+| **FilmModu** | 🟢 | https://www.filmmodu.one | https://www.filmmodu.one | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **InatBox** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
-| **JetFilmizle** | 🟡 | https://jetfilmizle.app | https://jetfilmizle.app | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
+| **JetFilmizle** | 🟢 | https://jetfilmizle.app | https://jetfilmizle.eu | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **NeonHub** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **NewTVLive** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **SetFilmIzle** | 🟢 | https://www.setfilmizle.ltd | https://www.setfilmizle.ltd | ✅ (200) | 1 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **Shortizle** | 🟡 | https://shortizle.com | https://shortizle.com | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
-| **SinemaCX** | 🔴 | https://sinemacc.com | https://sinemacc.com | ❌ (522) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
+| **SinemaCX** | 🟢 | https://sinemacc.com | https://sinemacc.com | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **TheDaddyLive** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **TiZam** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **WebDramaTurkey** | 🟡 | https://webdramaturkey2.com | https://webdramaturkey2.com | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
