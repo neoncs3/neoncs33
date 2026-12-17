@@ -228,20 +228,19 @@ class Shortizle : NeonMainAPI() {
     }
 
     private fun posterFrom(anchor: Element, base: String): String? {
-        // Some cards place the title link beside the poster link. Walk up the card tree
-        // and inspect nested images, picture/source srcsets, lazy attributes and CSS backgrounds.
-        var scope: Element? = anchor
-        repeat(7) {
-            val container = scope ?: return@repeat
+        val targetUrl = absolute(anchor.attr("href"), base) ?: return null
+        val targetKey = targetUrl.substringBefore('#').trimEnd('/')
+
+        fun posterInside(root: Element): String? {
+            // Prefer poster/cover elements, then actual image elements. Do not scan
+            // neighbouring cards unless the enclosing node belongs to this one title.
             val nodes = buildList {
-                add(container)
-                addAll(
-                    container.select(
-                        "img, picture source, source[srcset], [data-poster], [data-poster-url], " +
-                            "[data-cover], [data-thumbnail], [data-thumb], [data-image], [data-image-url], " +
-                            "[data-bg], [data-background], [style*='background']"
-                    )
-                )
+                add(root)
+                addAll(root.select(
+                    "[class*=poster], [class*=cover], [data-poster], [data-poster-url], " +
+                        "[data-cover], [data-thumbnail], img, picture source, source[srcset], " +
+                        "[style*=background]"
+                ))
             }.distinct()
 
             for (node in nodes) {
@@ -272,13 +271,43 @@ class Shortizle : NeonMainAPI() {
                     usablePoster(candidate, base)?.let { return it }
                 }
 
-                val backgroundUrls = Regex("""(?i)url\(['"]?([^'")]+)""")
+                Regex("""(?i)url\(['"]?([^'")]+)""")
                     .findAll(node.attr("style"))
-                    .map { it.groupValues[1] }
-                for (candidate in backgroundUrls) {
-                    usablePoster(candidate, base)?.let { return it }
-                }
+                    .forEach { match ->
+                        usablePoster(match.groupValues[1], base)?.let { return it }
+                    }
             }
+            return null
+        }
+
+        // First inspect only the supplied link itself.
+        posterInside(anchor)?.let { return it }
+
+        var scope: Element? = anchor.parent()
+        repeat(7) {
+            val container = scope ?: return@repeat
+            val matchingLinks = buildList {
+                if (container.normalName() == "a") add(container)
+                addAll(container.select("a[href]"))
+            }.filter { link ->
+                absolute(link.attr("href"), base)
+                    ?.substringBefore('#')
+                    ?.trimEnd('/') == targetKey
+            }
+
+            // Category pages often put the title and poster in separate links to the
+            // same /icerik/ URL. Match that exact URL instead of taking a neighbouring card's image.
+            matchingLinks.forEach { link ->
+                posterInside(link)?.let { return it }
+            }
+
+            val cardUrls = container.select("a[href*='/icerik/']")
+                .mapNotNull { absolute(it.attr("href"), base)?.substringBefore('#')?.trimEnd('/') }
+                .distinct()
+            if (cardUrls.size == 1 && cardUrls.first() == targetKey) {
+                posterInside(container)?.let { return it }
+            }
+
             scope = container.parent()
         }
         return null
@@ -769,22 +798,56 @@ class Shortizle : NeonMainAPI() {
         val apiManifest = Regex(
             """(?i)^https?://[^/]+/api/v\d+/media/.+/(?:master|index|playlist)\.m3u8(?:\?.*)?$"""
         )
+        val apiMediaRequest = Regex(
+            """(?i)^https?://[^/]+/api/v\d+/media/[^?#]+(?:\?.*)?$"""
+        )
         val anyHls = Regex("""(?i)^https?://[^/]+/.+\.m3u8(?:\?.*)?$""")
         val browserHeaders = siteHeaders.toMutableMap().apply {
+            // Use WebView's own Chrome user agent and cookie store.
             remove("User-Agent")
         }
+
+        // Open the episode from its series page inside the same WebView. This preserves
+        // the site's session and navigation context before its player requests the HLS API.
+        val safeTarget = org.json.JSONObject.quote(mediaPage)
+        val openEpisodeScript = """
+            (function () {
+                const target = $safeTarget;
+                const targetPath = new URL(target, location.href).pathname.replace(/\\/+$/, "");
+                const openEpisode = function () {
+                    const currentPath = location.pathname.replace(/\\/+$/, "");
+                    if (currentPath === targetPath) return;
+                    const link = Array.from(document.querySelectorAll("a[href]")).find((item) => {
+                        try {
+                            return new URL(item.href, location.href).pathname.replace(/\\/+$/, "") === targetPath;
+                        } catch (_) {
+                            return false;
+                        }
+                    });
+                    if (link) link.click();
+                    else location.href = target;
+                };
+                window.setTimeout(openEpisode, 350);
+            })();
+        """.trimIndent()
+
+        val browserStart = referer
+            .takeIf { it.startsWith("http", true) && it.contains("/icerik/") }
+            ?: mediaPage
         val resolver = WebViewResolver(
-            interceptUrl = apiManifest,
+            // Observe the API media route as well as the final HLS playlist.
+            interceptUrl = apiMediaRequest,
             additionalUrls = listOf(anyHls),
             userAgent = null,
             useOkhttp = false,
+            script = if (browserStart != mediaPage) openEpisodeScript else null,
             timeout = 45_000L
         )
 
         val captured = runCatching {
             resolver.resolveUsingWebView(
-                url = mediaPage,
-                referer = referer,
+                url = browserStart,
+                referer = mainUrl + "/",
                 headers = browserHeaders,
                 method = "GET"
             ) { false }
@@ -792,12 +855,12 @@ class Shortizle : NeonMainAPI() {
 
         val requests = (listOfNotNull(captured.first) + captured.second)
             .distinctBy { it.url.toString() }
-        val request = requests.firstOrNull { apiManifest.matches(it.url.toString()) }
-            ?: requests.firstOrNull { anyHls.matches(it.url.toString()) }
+        val request = requests.lastOrNull { apiManifest.matches(it.url.toString()) }
+            ?: requests.lastOrNull { anyHls.matches(it.url.toString()) }
             ?: return false
 
-        // Keep the fresh signed URL exactly as the browser requested it. Never cache
-        // or synthesize the opaque media token, which may expire or be session-bound.
+        // Keep the fresh signed URL and the headers from the actual browser request.
+        // The opaque media token can expire, so it is never cached or reconstructed.
         val requestHeaders = linkedMapOf<String, String>()
         request.headers.names().forEach { header ->
             request.header(header)?.let { requestHeaders[header] = it }
@@ -806,7 +869,9 @@ class Shortizle : NeonMainAPI() {
             "User-Agent",
             WebViewResolver.webViewUserAgent ?: playerUserAgent
         )
+        requestHeaders.putIfAbsent("Origin", mainUrl)
         requestHeaders["Referer"] = request.header("Referer") ?: mediaPage
+        requestHeaders.putIfAbsent("Accept", "*/*")
 
         callback(
             newExtractorLink(
