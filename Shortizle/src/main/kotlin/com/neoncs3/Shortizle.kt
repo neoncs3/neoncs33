@@ -104,13 +104,17 @@ class Shortizle : NeonMainAPI() {
         return base + delimiter + "page=" + page
     }
 
-    private suspend fun documentFor(url: String, referer: String = mainUrl + "/"): Document? {
+    private suspend fun documentFor(
+        url: String,
+        referer: String = mainUrl + "/",
+        timeoutMs: Long = requestTimeoutMs
+    ): Document? {
         val response = runCatching {
             app.get(
                 url,
                 headers = siteHeaders + ("Referer" to referer),
                 referer = referer,
-                timeout = requestTimeoutMs,
+                timeout = timeoutMs,
                 allowRedirects = true
             )
         }.getOrNull()
@@ -336,10 +340,14 @@ class Shortizle : NeonMainAPI() {
     private suspend fun fillMissingPosters(
         items: List<SearchResponse>,
         maxDetailLookups: Int = 30,
-        preferDetailPosters: Boolean = false
+        preferDetailPosters: Boolean = false,
+        detailTimeoutMs: Long = requestTimeoutMs,
+        allowBrowserFallback: Boolean = true
     ): List<SearchResponse> {
-        var lookupsLeft = maxDetailLookups
-        var browserLookupsLeft = 3
+        // Poster lookups are deliberately bounded: this runs while a catalogue row is
+        // loading and must never stall the whole provider for dozens of 15s requests.
+        var lookupsLeft = maxDetailLookups.coerceAtLeast(0)
+        var browserLookupsLeft = if (allowBrowserFallback) 3 else 0
         return items.map { item ->
             if ((!preferDetailPosters && !item.posterUrl.isNullOrBlank()) || lookupsLeft <= 0) return@map item
 
@@ -349,7 +357,11 @@ class Shortizle : NeonMainAPI() {
                 cached.takeIf { it.isNotBlank() && it != "-" }
             } else {
                 lookupsLeft--
-                val detail = documentFor(item.url, mainUrl + "/") ?: run {
+                val detail = documentFor(
+                    item.url,
+                    mainUrl + "/",
+                    detailTimeoutMs
+                ) ?: run {
                     if (browserLookupsLeft <= 0) null
                     else {
                         browserLookupsLeft--
@@ -410,8 +422,12 @@ class Shortizle : NeonMainAPI() {
         // layout can expose unrelated decorative thumbnails as a non-empty poster.
         val items = fillMissingPosters(
             parseCards(document),
-            maxDetailLookups = 30,
-            preferDetailPosters = isGenreCategory
+            // Only inspect two detail pages on genre rows. The previous 30 sequential
+            // requests could keep a single category loading for several minutes.
+            maxDetailLookups = if (isGenreCategory) 2 else 0,
+            preferDetailPosters = isGenreCategory,
+            detailTimeoutMs = 5_000L,
+            allowBrowserFallback = false
         )
         val lastPage = document.select("a[href*='page=']")
             .mapNotNull { anchor ->
