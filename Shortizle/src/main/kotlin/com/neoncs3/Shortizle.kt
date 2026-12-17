@@ -335,12 +335,13 @@ class Shortizle : NeonMainAPI() {
 
     private suspend fun fillMissingPosters(
         items: List<SearchResponse>,
-        maxDetailLookups: Int = 30
+        maxDetailLookups: Int = 30,
+        preferDetailPosters: Boolean = false
     ): List<SearchResponse> {
         var lookupsLeft = maxDetailLookups
         var browserLookupsLeft = 3
         return items.map { item ->
-            if (!item.posterUrl.isNullOrBlank() || lookupsLeft <= 0) return@map item
+            if ((!preferDetailPosters && !item.posterUrl.isNullOrBlank()) || lookupsLeft <= 0) return@map item
 
             val cacheKey = "shortizle:poster:" + item.url
             val cached = NeonMemoryCache.get(cacheKey)
@@ -403,7 +404,15 @@ class Shortizle : NeonMainAPI() {
                 false
             )
 
-        val items = fillMissingPosters(parseCards(document))
+        val isGenreCategory = runCatching { URI(url).path.orEmpty().startsWith("/kategori/") }
+            .getOrDefault(false)
+        // On genre pages, prefer the title's own detail-page og:image because the list
+        // layout can expose unrelated decorative thumbnails as a non-empty poster.
+        val items = fillMissingPosters(
+            parseCards(document),
+            maxDetailLookups = 30,
+            preferDetailPosters = isGenreCategory
+        )
         val lastPage = document.select("a[href*='page=']")
             .mapNotNull { anchor ->
                 Regex("""[?&]page=(\d+)""")
