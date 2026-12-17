@@ -813,13 +813,17 @@ class Shortizle : NeonMainAPI() {
         val openEpisodeScript = """
             (function () {
                 const target = $safeTarget;
-                const targetPath = new URL(target, location.href).pathname.replace(/\\/+$/, "");
+                const trimPath = (value) => {
+                    while (value.length > 1 && value.endsWith("/")) value = value.slice(0, -1);
+                    return value;
+                };
+                const targetPath = trimPath(new URL(target, location.href).pathname);
                 const openEpisode = function () {
-                    const currentPath = location.pathname.replace(/\\/+$/, "");
+                    const currentPath = trimPath(location.pathname);
                     if (currentPath === targetPath) return;
                     const link = Array.from(document.querySelectorAll("a[href]")).find((item) => {
                         try {
-                            return new URL(item.href, location.href).pathname.replace(/\\/+$/, "") === targetPath;
+                            return trimPath(new URL(item.href, location.href).pathname) === targetPath;
                         } catch (_) {
                             return false;
                         }
