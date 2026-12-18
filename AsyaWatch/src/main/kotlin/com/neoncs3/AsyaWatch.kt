@@ -715,7 +715,7 @@ class AsyaWatchProvider : MainAPI() {
             runCatching {
                 subtitleCallback(
                     newSubtitleFile(lang = subtitle.label, url = subtitle.url) {
-                        headers = headers + mapOf("Referer" to subtitle.referer)
+                        headers = playbackHeaders + mapOf("Referer" to subtitle.referer)
                     }
                 )
             }
