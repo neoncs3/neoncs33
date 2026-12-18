@@ -469,7 +469,7 @@ class AsyaWatchProvider : MainAPI() {
             return true
         }
 
-        fun emitDirectMedia(url: String, label: String, referer: String) {
+        suspend fun emitDirectMedia(url: String, label: String, referer: String) {
             val clean = cleanUrl(url)
             val path = clean.substringBefore('?').substringBefore('#').lowercase()
             val type = if (path.endsWith(".mpd")) ExtractorLinkType.DASH else ExtractorLinkType.VIDEO
