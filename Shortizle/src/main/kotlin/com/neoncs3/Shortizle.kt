@@ -6,8 +6,7 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import org.json.JSONTokener
-import java.util.concurrent.atomic.AtomicReference
+import org.json.JSONObject
 import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
@@ -15,8 +14,9 @@ import java.util.Locale
 /**
  * Shortizle kısa/mini dizi sağlayıcısı.
  *
- * Katalog ve detay sayfaları HTML üzerinden okunur. Bölüm adresleri
- * CloudStream episode data içinde korunur; oynatıcı çözümü NeonCore resolver'a bırakılır.
+ * Katalog verileri Inertia JSON yanıtından okunur ve kısa süreli bellekte tutulur.
+ * Dizi bölüm adresleri katalog kaydından oluşturulur; WebView yalnızca video çözümünde
+ * yerel HTTP/JavaScript yöntemleri başarısız olursa son çare olarak çağrılır.
  */
 class Shortizle : NeonMainAPI() {
     override var mainUrl = "https://shortizle.com"
@@ -24,7 +24,7 @@ class Shortizle : NeonMainAPI() {
     override var lang = "tr"
     override val hasMainPage = true
     override val hasQuickSearch = true
-    override val usesWebView = true
+    override val usesWebView = false
     override val supportedTypes = setOf(TvType.TvSeries)
     override var sequentialMainPage = true
 
@@ -69,14 +69,130 @@ class Shortizle : NeonMainAPI() {
 
     private fun pageUrl(base: String, page: Int): String {
         if (page <= 1) return base
-        val delimiter = if (base.contains("?")) "&" else "?"
-        return base + delimiter + "page=" + page
+        val categorySlug = runCatching { URI(base).path.orEmpty() }
+            .getOrNull()
+            ?.takeIf { it.startsWith("/kategori/") }
+            ?.substringAfterLast("/")
+            ?.takeIf { it.isNotBlank() }
+
+        val withGenre = if (categorySlug != null && !base.contains("genre=")) {
+            base + (if (base.contains("?")) "&" else "?") +
+                "genre=" + URLEncoder.encode(categorySlug, "UTF-8")
+        } else {
+            base
+        }
+        val delimiter = if (withGenre.contains("?")) "&" else "?"
+        return withGenre + delimiter + "page=" + page
+    }
+
+    private companion object {
+        const val INERTIA_CACHE_TTL_MS = 60_000L
+        const val INERTIA_STALE_TTL_MS = 300_000L
+        const val TITLE_CACHE_TTL_MS = 600_000L
+    }
+
+    private fun parseInertiaPayload(raw: String?): JSONObject? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching { JSONObject(raw) }
+            .getOrNull()
+            ?.takeIf { it.optJSONObject("props") != null }
+    }
+
+    /**
+     * Shortizle uses Inertia for its catalogue. The browser sends X-Inertia and
+     * X-Requested-With; that same JSON response contains all 60 cards and their
+     * poster_gradient URLs, so no DOM/WebView work is needed for catalogue rows.
+     */
+    private suspend fun inertiaPageFor(
+        url: String,
+        referer: String = mainUrl + "/"
+    ): JSONObject? {
+        val normalized = absolute(url, mainUrl) ?: return null
+        val cacheKey = "shortizle:inertia:" + normalized
+        NeonMemoryCache.get(cacheKey)?.let { cached ->
+            parseInertiaPayload(cached)?.let { return it }
+        }
+
+        val headers = siteHeaders.toMutableMap().apply {
+            remove("Upgrade-Insecure-Requests")
+            remove("Cache-Control")
+            remove("Pragma")
+            this["Accept"] = "text/html, application/xhtml+xml"
+            this["X-Inertia"] = "true"
+            this["X-Requested-With"] = "XMLHttpRequest"
+            this["Sec-Fetch-Dest"] = "empty"
+            this["Sec-Fetch-Mode"] = "cors"
+            this["Sec-Fetch-Site"] = "same-origin"
+            this["Referer"] = referer
+        }
+
+        val body = runCatching {
+            app.get(
+                normalized,
+                headers = headers,
+                referer = referer,
+                timeout = 8_000L,
+                allowRedirects = true
+            ).takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+
+        val payload = parseInertiaPayload(body)
+        if (payload != null) {
+            NeonMemoryCache.put(cacheKey, body.orEmpty(), INERTIA_CACHE_TTL_MS)
+            NeonMemoryCache.put(cacheKey + ":stale", body.orEmpty(), INERTIA_STALE_TTL_MS)
+            return payload
+        }
+
+        // A short stale window keeps already-loaded catalogue rows available during
+        // temporary Cloudflare/network failures without reopening a WebView.
+        return parseInertiaPayload(NeonMemoryCache.get(cacheKey + ":stale"))
+    }
+
+    private fun parseInertiaCards(
+        payload: JSONObject,
+        base: String
+    ): List<SearchResponse> {
+        val rows = payload.optJSONObject("props")
+            ?.optJSONObject("titles")
+            ?.optJSONArray("data")
+            ?: return emptyList()
+
+        return buildList {
+            for (index in 0 until rows.length()) {
+                val item = rows.optJSONObject(index) ?: continue
+                val slug = item.optString("slug").trim()
+                val title = item.optString("name").trim()
+                if (slug.isBlank() || slug == "null" || title.isBlank() || title == "null") continue
+                if (item.optString("type", "series").equals("movie", true)) continue
+
+                val detailUrl = mainUrl.trimEnd('/') + "/icerik/" + slug
+                val poster = posterFromMarkup(item.optString("poster_gradient"), base)
+                NeonMemoryCache.put(
+                    "shortizle:title:" + slug,
+                    item.toString(),
+                    TITLE_CACHE_TTL_MS
+                )
+
+                add(newTvSeriesSearchResponse(title, detailUrl, TvType.TvSeries) {
+                    posterUrl = poster
+                    posterHeaders = siteHeaders + ("Referer" to (mainUrl + "/"))
+                })
+            }
+        }.distinctBy { it.url }
+    }
+
+    private fun inertiaHasNext(payload: JSONObject, requestedPage: Int): Boolean {
+        val titles = payload.optJSONObject("props")?.optJSONObject("titles") ?: return false
+        val current = titles.optInt("current_page", requestedPage)
+        val last = titles.optInt("last_page", current)
+        return current < last || !titles.isNull("next_page_url")
     }
 
     private suspend fun documentFor(
         url: String,
         referer: String = mainUrl + "/",
-        timeoutMs: Long = requestTimeoutMs
+        timeoutMs: Long = requestTimeoutMs,
+        useSharedCacheFallback: Boolean = true
     ): Document? {
         val response = runCatching {
             app.get(
@@ -89,7 +205,7 @@ class Shortizle : NeonMainAPI() {
         }.getOrNull()
 
         val html = response?.takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
-            ?: neonCachedHtml(url, referer, 30_000L)
+            ?: if (useSharedCacheFallback) neonCachedHtml(url, referer, 30_000L) else null
             ?: return null
 
         // Do not mistake a bot-check page for an empty catalogue.
@@ -97,52 +213,6 @@ class Shortizle : NeonMainAPI() {
             html.contains("cf-chl-", true) ||
             html.contains("Just a moment...", true) ||
             html.contains("Enable JavaScript and cookies to continue", true)
-        ) return null
-
-        return Jsoup.parse(html, url)
-    }
-
-    private suspend fun browserDocument(
-        url: String,
-        referer: String = mainUrl + "/"
-    ): Document? {
-        val capturedHtml = AtomicReference<String?>(null)
-        val browserHeaders = siteHeaders.toMutableMap().apply {
-            // Let Android WebView use its real Chrome user agent for JavaScript challenges.
-            remove("User-Agent")
-        }
-        val resolver = WebViewResolver(
-            interceptUrl = Regex("""(?!)"""),
-            userAgent = null,
-            useOkhttp = false,
-            script = "document.documentElement ? document.documentElement.outerHTML : ''",
-            scriptCallback = { encoded ->
-                val html = runCatching {
-                    JSONTokener(encoded).nextValue() as? String
-                }.getOrNull()
-                if (!html.isNullOrBlank()) capturedHtml.set(html)
-            },
-            timeout = 12_000L
-        )
-
-        runCatching {
-            resolver.resolveUsingWebView(
-                url = url,
-                referer = referer,
-                headers = browserHeaders,
-                method = "GET"
-            ) { false }
-        }
-
-        val html = capturedHtml.get()?.takeIf {
-            it.contains("<html", true) || it.contains("<body", true)
-        } ?: return null
-
-        if (
-            html.contains("cf-chl-", true) ||
-            html.contains("Just a moment...", true) ||
-            html.contains("Enable JavaScript and cookies to continue", true) ||
-            html.contains("verify you are human", true)
         ) return null
 
         return Jsoup.parse(html, url)
@@ -334,12 +404,10 @@ class Shortizle : NeonMainAPI() {
         maxDetailLookups: Int = 30,
         preferDetailPosters: Boolean = false,
         detailTimeoutMs: Long = requestTimeoutMs,
-        allowBrowserFallback: Boolean = true
     ): List<SearchResponse> {
         // Poster lookups are deliberately bounded: this runs while a catalogue row is
         // loading and must never stall the whole provider for dozens of 15s requests.
         var lookupsLeft = maxDetailLookups.coerceAtLeast(0)
-        var browserLookupsLeft = if (allowBrowserFallback) 3 else 0
         return items.map { item ->
             if ((!preferDetailPosters && !item.posterUrl.isNullOrBlank()) || lookupsLeft <= 0) return@map item
 
@@ -353,13 +421,7 @@ class Shortizle : NeonMainAPI() {
                     item.url,
                     mainUrl + "/",
                     detailTimeoutMs
-                ) ?: run {
-                    if (browserLookupsLeft <= 0) null
-                    else {
-                        browserLookupsLeft--
-                        browserDocument(item.url, mainUrl + "/")
-                    }
-                }
+                )
                 val contentRoot = detail?.selectFirst("main, article") ?: detail?.body()
                 val resolved = detail?.let { detailPoster(it, item.url) }
                     ?: contentRoot?.let { posterFrom(it, item.url) }
@@ -400,27 +462,27 @@ class Shortizle : NeonMainAPI() {
         request: MainPageRequest
     ): HomePageResponse {
         val url = pageUrl(request.data, page)
-        val document = documentFor(url)
-            ?: browserDocument(url)
-            ?: return newHomePageResponse(
-                request.name,
-                emptyList(),
-                false
-            )
 
-        val isGenreCategory = runCatching { URI(url).path.orEmpty().startsWith("/kategori/") }
-            .getOrDefault(false)
-        // On genre pages, prefer the title's own detail-page og:image because the list
-        // layout can expose unrelated decorative thumbnails as a non-empty poster.
-        val items = fillMissingPosters(
-            parseCards(document),
-            // Only inspect two detail pages on genre rows. The previous 30 sequential
-            // requests could keep a single category loading for several minutes.
-            maxDetailLookups = if (isGenreCategory) 2 else 0,
-            preferDetailPosters = isGenreCategory,
-            detailTimeoutMs = 5_000L,
-            allowBrowserFallback = false
-        )
+        val inertia = inertiaPageFor(url)
+        val titleData = inertia?.optJSONObject("props")?.optJSONObject("titles")
+        if (inertia != null && titleData != null) {
+            val items = parseInertiaCards(inertia, url)
+            return newHomePageResponse(
+                request.name,
+                items,
+                inertiaHasNext(inertia, page)
+            )
+        }
+
+        // Compatibility fallback for non-Inertia routes. This is ordinary HTTP only;
+        // catalogue loading must not open a WebView or wait for a browser challenge.
+        val document = documentFor(
+            url,
+            timeoutMs = 5_000L,
+            useSharedCacheFallback = false
+        ) ?: return newHomePageResponse(request.name, emptyList(), false)
+
+        val items = parseCards(document)
         val lastPage = document.select("a[href*='page=']")
             .mapNotNull { anchor ->
                 Regex("""[?&]page=(\d+)""")
@@ -430,7 +492,6 @@ class Shortizle : NeonMainAPI() {
                     ?.toIntOrNull()
             }
             .maxOrNull()
-
         val hasNext = if (lastPage != null) {
             lastPage > page
         } else {
@@ -698,11 +759,59 @@ class Shortizle : NeonMainAPI() {
         return (raw * 2.0).toString()
     }
 
+    private fun loadFromCatalogItem(
+        item: JSONObject,
+        detailUrl: String
+    ): LoadResponse? {
+        val slug = item.optString("slug").trim()
+        val title = item.optString("name").trim()
+        val episodeCount = item.optInt("episode_count", 0).coerceIn(0, 1000)
+        if (
+            slug.isBlank() || slug == "null" ||
+            title.isBlank() || title == "null" ||
+            episodeCount <= 0
+        ) return null
+
+        val poster = posterFromMarkup(item.optString("poster_gradient"), detailUrl)
+        val episodes = (1..episodeCount).map { number ->
+            val watchUrl = mainUrl.trimEnd('/') + "/watch/" + slug + "/1/" + number
+            newEpisode(watchUrl + "||" + detailUrl) {
+                name = "Bölüm " + number.toString().padStart(2, '0')
+                season = 1
+                episode = number
+                posterUrl = poster
+            }
+        }
+
+        val tags = item.optJSONArray("genres")?.let { genres ->
+            (0 until genres.length()).mapNotNull { index ->
+                genres.optJSONObject(index)?.optString("name")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && it != "null" }
+            }.distinct()
+        }.orEmpty()
+
+        return newTvSeriesLoadResponse(title, detailUrl, TvType.TvSeries, episodes) {
+            posterUrl = poster
+            posterHeaders = siteHeaders + ("Referer" to (mainUrl + "/"))
+            plot = item.optString("description").takeIf { it.isNotBlank() && it != "null" }
+            this.tags = tags
+        }
+    }
+
     override suspend fun load(url: String): LoadResponse? {
         val pageUrl = absolute(url, mainUrl) ?: return null
         if (!pageUrl.contains("/icerik/")) return null
 
-        val document = documentFor(pageUrl) ?: browserDocument(pageUrl) ?: return null
+        val slug = runCatching { URI(pageUrl).path.orEmpty().substringAfterLast("/") }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+        // Metadata and episode count are already present in the cached catalogue record.
+        val catalogItem = slug?.let { NeonMemoryCache.get("shortizle:title:" + it) }
+            ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+        catalogItem?.let { loadFromCatalogItem(it, pageUrl) }?.let { return it }
+
+        val document = documentFor(pageUrl) ?: return null
         val title = sequenceOf(
             document.selectFirst("h1")?.text(),
             document.selectFirst("meta[property=og:title]")?.attr("content"),
