@@ -880,6 +880,15 @@ class Shortizle : NeonMainAPI() {
         val results = LinkedHashSet<String>()
         results.addAll(neonExtractMediaUrls(text))
 
+        // Player responses can contain a relative master.m3u8 path instead of an absolute URL.
+        val relativeMediaPattern = Regex(
+            """(?i)(?:^|[\s"'=(])((?:/|\.{1,2}/)[^"'<>\s\x60]+?\.(?:m3u8|mpd|mp4|m4v|webm|mov)(?:\?[^"'<>\s\x60]*)?)"""
+        )
+        relativeMediaPattern.findAll(text).forEach { match ->
+            val normalized = neonNormalizeUrl(match.groupValues[1], baseUrl)
+            if (neonIsMediaUrl(normalized)) results.add(normalized)
+        }
+
         // Some players expose signed HLS manifests as API routes without a protocol prefix.
         val apiManifestPattern = Regex(
             """(?i)(?:https?:)?//[a-z0-9.-]+/api/v\d+/media/[^"'<>\s\x60]+?/(?:master|index|playlist)\.m3u8(?:\?[^"'<>\s\x60]+)?|(?<![:/])(?:[a-z0-9-]+\.)+[a-z]{2,}/api/v\d+/media/[^"'<>\s\x60]+?/(?:master|index|playlist)\.m3u8(?:\?[^"'<>\s\x60]+)?"""
@@ -915,11 +924,15 @@ class Shortizle : NeonMainAPI() {
         // Shortizle's player API is hosted separately from the catalogue domain.
         // Catch its endpoint even when the JS does not assign it to a common "url" key.
         val providerApiPattern = Regex(
-            """(?i)(?:https?:)?//api\.mybigdramapool\.com/[^"'<>\s\x60]+"""
+            """(?i)(?:(?:https?:)?//)?api\.mybigdramapool\.com/[^"'<>\s\x60]+"""
         )
         providerApiPattern.findAll(text).forEach { match ->
             val rawUrl = match.value.trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
-            val candidate = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
+            val candidate = when {
+                rawUrl.startsWith("//") -> "https:$rawUrl"
+                rawUrl.startsWith("api.mybigdramapool.com", true) -> "https://$rawUrl"
+                else -> rawUrl
+            }
             val normalized = neonNormalizeUrl(candidate, baseUrl)
             val uri = runCatching { URI(normalized) }.getOrNull() ?: return@forEach
             if (uri.host.equals("api.mybigdramapool.com", true)) results.add(normalized)
@@ -940,6 +953,29 @@ class Shortizle : NeonMainAPI() {
             }
         }
         return results.take(120)
+    }
+
+    private suspend fun fetchWatchPageText(
+        url: String,
+        referer: String,
+        timeoutMs: Long
+    ): String? {
+        if (timeoutMs <= 0L) return null
+        return runCatching {
+            app.get(
+                url,
+                headers = siteHeaders + mapOf(
+                    "Referer" to referer,
+                    "Accept" to "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
+                    "Sec-Fetch-Dest" to "document",
+                    "Sec-Fetch-Mode" to "navigate",
+                    "Sec-Fetch-Site" to "same-origin"
+                ),
+                referer = referer,
+                timeout = timeoutMs,
+                allowRedirects = true
+            ).takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     private suspend fun fetchPlayerText(
@@ -1138,7 +1174,7 @@ class Shortizle : NeonMainAPI() {
 
         // The catalogue is Inertia JSON, but the /watch page contains the actual
         // player iframe and its JavaScript bundles. Request normal HTML first.
-        val html = fetchPlayerText(mediaPage, referer, 7_000L)
+        val html = fetchWatchPageText(mediaPage, referer, 7_000L)
         if (!html.isNullOrBlank()) {
             seeds.add(html to mediaPage)
             mediaUrlsFromText(html, mediaPage).forEach { direct ->

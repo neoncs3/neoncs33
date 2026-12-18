@@ -401,8 +401,14 @@ class NeonPlaybackSmokeTest {
         ),
         Target(
             name = "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
-            queries = listOf("İblis Öğretmenimi Ehlileştirdim"),
-            directUrls = listOf("https://shortizle.com/icerik/iblis-ogretmenimi-ehlilestirdim-he6p"),
+            queries = emptyList(),
+            // Pass the exact episode data string, including its series-page referer.
+            // This bypasses api.load(series) and really exercises Shortizle.loadLinks().
+            directUrls = listOf(
+                "https://shortizle.com/watch/iblis-ogretmenimi-ehlilestirdim-he6p/1/1" +
+                    "||https://shortizle.com/icerik/iblis-ogretmenimi-ehlilestirdim-he6p"
+            ),
+            directOnly = true,
             apiName = "NeonHub",
         ),
     )
