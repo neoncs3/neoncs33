@@ -16,7 +16,7 @@
       "item": "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
       "links": 0,
       "positionMs": 0,
-      "error": "İçerik veri adresi alınamadı. Aday denemeleri: doğrudan: Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma -> veri adresi yok"
+      "error": "loadLinks=false. Aday denemeleri: doğrudan: Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma -> bağlantı yok (loadLinks=false)"
     }
   ],
   "pass": 0,
