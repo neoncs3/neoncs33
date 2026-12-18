@@ -1221,97 +1221,169 @@ class Shortizle : NeonMainAPI() {
         callback: (ExtractorLink) -> Unit
     ): Boolean {
         val externalSources = props.optJSONObject("externalSources") ?: return false
+        val resolveHeaders = playerHeaders + mapOf(
+            "Accept" to "application/json, text/plain, */*",
+            "X-Requested-With" to "XMLHttpRequest"
+        )
+        var sessionCookies = pageCookies
         var emitted = false
         val keys = externalSources.keys()
 
+        suspend fun resolveUrl(path: String, cookies: Map<String, String>): JSONObject? {
+            val fullUrl = absolute(path, mainUrl) ?: return null
+            return runCatching {
+                val response = app.get(
+                    fullUrl,
+                    headers = resolveHeaders,
+                    referer = episodePage,
+                    cookies = cookies,
+                    timeout = 7_000L,
+                    allowRedirects = true
+                )
+                if (!response.isSuccessful) return@runCatching null
+                JSONObject(response.text)
+            }.getOrNull()
+        }
+
         while (keys.hasNext()) {
             val sourceLabel = keys.next()
-            if (sourceLabel.contains("fragman", ignoreCase = true)) continue
+            if (sourceLabel.equals("fragman", ignoreCase = true)) continue
+
             val entries = externalSources.optJSONArray(sourceLabel) ?: continue
-
             for (index in 0 until entries.length()) {
-                val source = entries.optJSONObject(index) ?: continue
-                val directUrl = source.optString("url").trim()
+                var source = entries.optJSONObject(index) ?: continue
+                var streamUrl = source.optString("url").trim()
                     .takeUnless { it.isBlank() || it == "null" }
                     .orEmpty()
-                val resolvePath = source.optString("resolve_url").trim()
+                var subtitlePath = source.optString("subtitle_url").trim()
+                    .takeUnless { it.isBlank() || it == "null" }
+                    .orEmpty()
+                var resolvedJson: JSONObject? = null
+                var resolvePath = source.optString("resolve_url").trim()
                     .takeUnless { it.isBlank() || it == "null" }
                     .orEmpty()
 
-                var streamUrl = directUrl
+                // Resolve the signed media URL using the same cookies and XHR headers
+                // as the supplied working plugin.
                 if (streamUrl.isBlank() && resolvePath.isNotBlank()) {
-                    val resolveUrl = absolute(resolvePath, mainUrl) ?: continue
-                    val responseText = runCatching {
-                        val response = app.get(
-                            resolveUrl,
-                            headers = playerHeaders + mapOf(
-                                "Referer" to episodePage,
-                                "Accept" to "application/json",
-                                "X-Requested-With" to "XMLHttpRequest"
-                            ),
-                            cookies = pageCookies,
-                            timeout = 7_000L,
-                            allowRedirects = true
-                        )
-                        response.takeIf { it.isSuccessful }?.text
-                    }.getOrNull()
+                    resolvedJson = resolveUrl(resolvePath, sessionCookies)
+                    streamUrl = resolvedJson?.optString("url")?.trim()
+                        ?.takeUnless { it.isBlank() || it == "null" }
+                        .orEmpty()
+                    if (subtitlePath.isBlank()) {
+                        subtitlePath = resolvedJson?.optString("subtitle_url")?.trim()
+                            ?.takeUnless { it.isBlank() || it == "null" }
+                            .orEmpty()
+                    }
+                }
 
-                    if (!responseText.isNullOrBlank()) {
-                        streamUrl = runCatching {
-                            JSONObject(responseText).optString("url").trim()
-                        }.getOrNull().orEmpty()
-                        if (streamUrl.isBlank() && responseText.trim().startsWith("http", true)) {
-                            streamUrl = responseText.trim()
+                // A stale XSRF/session can invalidate resolve_url. Refresh the episode
+                // page, its source list and cookies, then retry the new resolve_url once.
+                if (streamUrl.isBlank() && resolvePath.isNotBlank()) {
+                    val freshPage = fetchWatchPage(episodePage, mainUrl + "/", 7_000L)
+                    if (freshPage != null && freshPage.cookies.isNotEmpty()) {
+                        sessionCookies = freshPage.cookies
+                        val freshProps = playerPageProps(freshPage.text)
+                        val freshSource = freshProps
+                            ?.optJSONObject("externalSources")
+                            ?.optJSONArray(sourceLabel)
+                            ?.optJSONObject(index)
+
+                        if (freshSource != null) {
+                            source = freshSource
+                            val freshDirect = source.optString("url").trim()
+                                .takeUnless { it.isBlank() || it == "null" }
+                                .orEmpty()
+                            val freshResolve = source.optString("resolve_url").trim()
+                                .takeUnless { it.isBlank() || it == "null" }
+                                .orEmpty()
+
+                            subtitlePath = source.optString("subtitle_url").trim()
+                                .takeUnless { it.isBlank() || it == "null" }
+                                .orEmpty()
+
+                            if (freshDirect.isNotBlank()) {
+                                streamUrl = freshDirect
+                            } else if (freshResolve.isNotBlank()) {
+                                resolvePath = freshResolve
+                                resolvedJson = resolveUrl(freshResolve, sessionCookies)
+                                streamUrl = resolvedJson?.optString("url")?.trim()
+                                    ?.takeUnless { it.isBlank() || it == "null" }
+                                    .orEmpty()
+                                if (subtitlePath.isBlank()) {
+                                    subtitlePath = resolvedJson?.optString("subtitle_url")?.trim()
+                                        ?.takeUnless { it.isBlank() || it == "null" }
+                                        .orEmpty()
+                                }
+                            }
                         }
                     }
                 }
 
+                if (streamUrl.isBlank()) continue
                 val mediaUrl = absolute(streamUrl, episodePage) ?: continue
 
-                val subtitlePath = source.optString("subtitle_url").trim()
-                    .takeUnless { it.isBlank() || it == "null" }
-                    .orEmpty()
                 if (subtitlePath.isNotBlank()) {
                     val subtitleUrl = absolute(subtitlePath, mainUrl)
                     if (!subtitleUrl.isNullOrBlank()) {
                         runCatching {
-                            subtitleCallback(newSubtitleFile(lang = "Türkçe", url = subtitleUrl) {
-                                headers = siteHeaders + ("Referer" to (mainUrl + "/"))
+                            subtitleCallback(newSubtitleFile("Türkçe", subtitleUrl) {
+                                headers = playerHeaders + ("Referer" to (mainUrl + "/"))
                             })
                         }
                     }
                 }
 
-                val declaredType = source.optString("type").trim().lowercase(Locale.ROOT)
-                val isHls = declaredType == "hls" ||
-                    (mediaUrl.contains(".m3u8", ignoreCase = true) &&
-                        !Regex("""\.(?:mp4|mkv|webm)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
-                            .containsMatchIn(mediaUrl))
-                val forceType = if (isHls) ExtractorLinkType.M3U8 else null
+                val label = sourceLabel.replaceFirstChar { it.titlecase(Locale.ROOT) }
+                val linkName = "$name $label"
+                val declaredType = source.optString("type").trim()
                 val qualityHint = source.optString("quality")
                     .takeIf { it.isNotBlank() && it != "null" }
                     ?: source.optString("label").takeIf { it.isNotBlank() && it != "null" }
 
-                val didEmit = if (isHls) {
-                    emitShortizleHlsVariants(
-                        mediaUrl = mediaUrl,
-                        pageReferer = mainUrl + "/",
-                        sourceLabel = sourceLabel,
-                        qualityHint = qualityHint,
-                        callback = callback
-                    )
-                } else {
-                    emitShortizleMedia(
-                        raw = mediaUrl,
-                        baseUrl = episodePage,
-                        pageReferer = mainUrl + "/",
-                        callback = callback,
-                        forceType = forceType,
-                        sourceLabel = sourceLabel,
-                        qualityHint = qualityHint,
-                        allowUnknownMedia = true
-                    )
+                // HLS without an explicit .m3u8 URL is often a gateway/master endpoint:
+                // inspect it and expose its individual variants. A real .m3u8 stays HLS;
+                // non-HLS sources use CloudStream's normal VIDEO path.
+                val didEmit = when {
+                    declaredType.equals("hls", ignoreCase = true) &&
+                        !mediaUrl.contains(".m3u8", ignoreCase = true) -> {
+                        emitShortizleHlsVariants(
+                            mediaUrl = mediaUrl,
+                            pageReferer = mainUrl + "/",
+                            sourceLabel = label,
+                            qualityHint = qualityHint,
+                            callback = callback
+                        )
+                    }
+
+                    declaredType.equals("hls", ignoreCase = true) ||
+                        mediaUrl.contains(".m3u8", ignoreCase = true) -> {
+                        emitShortizleMedia(
+                            raw = mediaUrl,
+                            baseUrl = episodePage,
+                            pageReferer = mainUrl + "/",
+                            callback = callback,
+                            forceType = ExtractorLinkType.M3U8,
+                            sourceLabel = label,
+                            qualityHint = qualityHint,
+                            allowUnknownMedia = true
+                        )
+                    }
+
+                    else -> {
+                        emitShortizleMedia(
+                            raw = mediaUrl,
+                            baseUrl = episodePage,
+                            pageReferer = mainUrl + "/",
+                            callback = callback,
+                            forceType = ExtractorLinkType.VIDEO,
+                            sourceLabel = label,
+                            qualityHint = qualityHint,
+                            allowUnknownMedia = true
+                        )
+                    }
                 }
+
                 if (didEmit) emitted = true
             }
         }
