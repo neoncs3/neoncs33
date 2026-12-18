@@ -6,6 +6,11 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import org.json.JSONObject
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.net.URI
 import java.net.URLEncoder
 import java.util.Locale
@@ -28,13 +33,16 @@ class Shortizle : NeonMainAPI() {
     override var sequentialMainPage = true
 
     private val requestTimeoutMs = 15_000L
+    // Match the browser headers used by the supplied working Shortizle plugin.
     private val playerUserAgent =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+    private val playerHeaders = mapOf(
+        "User-Agent" to playerUserAgent,
+        "Accept-Language" to "tr-TR,tr;q=0.9"
+    )
     private val siteHeaders: Map<String, String>
-        get() = neonHeaders + mapOf(
-            "User-Agent" to playerUserAgent,
+        get() = neonHeaders + playerHeaders + mapOf(
             "Accept" to "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
-            "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
             "Upgrade-Insecure-Requests" to "1",
             "Sec-Fetch-Dest" to "document",
             "Sec-Fetch-Mode" to "navigate",
@@ -1030,16 +1038,11 @@ class Shortizle : NeonMainAPI() {
     ): ShortizleWatchPage? {
         if (timeoutMs <= 0L) return null
         return runCatching {
+            // The working plugin sends only its desktop browser UA and Turkish language
+            // for the watch-page GET. Avoid adding a synthetic same-origin fetch context.
             val response = app.get(
                 url,
-                headers = siteHeaders + mapOf(
-                    "Referer" to referer,
-                    "Accept" to "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
-                    "Sec-Fetch-Dest" to "document",
-                    "Sec-Fetch-Mode" to "navigate",
-                    "Sec-Fetch-Site" to "same-origin"
-                ),
-                referer = referer,
+                headers = playerHeaders,
                 timeout = timeoutMs,
                 allowRedirects = true
             )
@@ -1052,31 +1055,162 @@ class Shortizle : NeonMainAPI() {
     private fun playerPageProps(raw: String): JSONObject? {
         parseInertiaPayload(raw)?.optJSONObject("props")?.let { return it }
 
-        val document = runCatching { Jsoup.parse(raw, mainUrl) }.getOrNull() ?: return null
-        val candidates = buildList {
-            document.select("script[data-page]").forEach { node ->
-                node.data().ifBlank { node.html() }
-                    .takeIf { it.isNotBlank() }
-                    ?.let(::add)
-                node.attr("data-page").takeIf { it.isNotBlank() }?.let(::add)
-            }
-            document.select("[data-page]").forEach { node ->
-                node.attr("data-page").takeIf { it.isNotBlank() }?.let(::add)
-            }
-        }.distinct()
-
-        var fallback: JSONObject? = null
-        for (candidate in candidates) {
-            val decoded = candidate.trim()
-                .replace("&quot;", "\"")
-                .replace("&#39;", "'")
-                .replace("&amp;", "&")
-            val root = runCatching { JSONObject(decoded) }.getOrNull() ?: continue
-            val props = root.optJSONObject("props") ?: root.takeIf { it.has("externalSources") }
-            if (props?.has("externalSources") == true) return props
-            if (fallback == null) fallback = props
+        // Same extraction pattern as the supplied working plugin.
+        val pageData = Regex("""(?is)<script[^>]*data-page[^>]*>(.*?)</script>""")
+            .find(raw)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+        if (!pageData.isNullOrBlank()) {
+            runCatching { JSONObject(pageData).optJSONObject("props") }
+                .getOrNull()
+                ?.let { return it }
         }
-        return fallback
+
+        val document = runCatching { Jsoup.parse(raw, mainUrl) }.getOrNull() ?: return null
+        document.select("script[data-page]").forEach { node ->
+            val candidate = node.data().ifBlank { node.html() }.trim()
+            val props = runCatching { JSONObject(candidate).optJSONObject("props") }.getOrNull()
+            if (props?.has("externalSources") == true) return props
+        }
+        return null
+    }
+
+    private val hlsHttp11Client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
+    }
+
+    private suspend fun fetchHlsManifestHttp11(
+        url: String,
+        headers: Map<String, String>
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .apply {
+                    headers.forEach { (key, value) -> header(key, value) }
+                    header("Accept", "application/vnd.apple.mpegurl, application/x-mpegURL, */*")
+                }
+                .get()
+                .build()
+
+            hlsHttp11Client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                response.body?.string()?.takeIf { it.contains("#EXTM3U", ignoreCase = true) }
+            }
+        }.getOrNull()
+    }
+
+    private data class ShortizleHlsVariant(
+        val url: String,
+        val quality: Int,
+        val bandwidth: Long
+    )
+
+    private fun parseShortizleHlsVariants(
+        manifest: String,
+        manifestUrl: String
+    ): List<ShortizleHlsVariant> {
+        val lines = manifest.lineSequence().map { it.trim() }.toList()
+        val variants = LinkedHashMap<String, ShortizleHlsVariant>()
+        var streamInfo: String? = null
+
+        for (line in lines) {
+            if (line.startsWith("#EXT-X-STREAM-INF:", ignoreCase = true)) {
+                streamInfo = line.substringAfter(':')
+                continue
+            }
+
+            val info = streamInfo ?: continue
+            if (line.isBlank() || line.startsWith("#")) continue
+            streamInfo = null
+
+            val absoluteUrl = runCatching {
+                URI(manifestUrl).resolve(line).toString()
+            }.getOrNull()?.takeIf {
+                it.startsWith("http://", true) || it.startsWith("https://", true)
+            } ?: continue
+
+            val resolution = Regex("""(?i)RESOLUTION\s*=\s*\d+\s*x\s*(\d+)""")
+                .find(info)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val namedQuality = Regex("""(?i)NAME\s*=\s*["']?(\d{3,4})p?""")
+                .find(info)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val quality = resolution.takeIf { it > 0 } ?: namedQuality
+            val bandwidth = Regex("""(?i)BANDWIDTH\s*=\s*(\d+)""")
+                .find(info)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+
+            variants.putIfAbsent(
+                absoluteUrl,
+                ShortizleHlsVariant(absoluteUrl, quality, bandwidth)
+            )
+        }
+
+        return variants.values
+            .sortedWith(
+                compareByDescending<ShortizleHlsVariant> { it.quality }
+                    .thenByDescending { it.bandwidth }
+            )
+            .take(8)
+    }
+
+    private suspend fun emitShortizleHlsVariants(
+        mediaUrl: String,
+        pageReferer: String,
+        sourceLabel: String?,
+        qualityHint: String?,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val origin = runCatching {
+            val uri = URI(pageReferer)
+            if (uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+                uri.scheme + "://" + uri.rawAuthority
+            } else null
+        }.getOrNull()
+
+        val headers = mutableMapOf(
+            "User-Agent" to playerUserAgent,
+            "Accept" to "application/vnd.apple.mpegurl, application/x-mpegURL, */*",
+            "Accept-Language" to "tr-TR,tr;q=0.9",
+            "Referer" to pageReferer
+        )
+        if (!origin.isNullOrBlank()) headers["Origin"] = origin
+
+        // The reference player reads HLS manifests over HTTP/1.1 before emitting
+        // quality variants. This avoids depending on the generic HTTP/2 site client.
+        val manifest = fetchHlsManifestHttp11(mediaUrl, headers)
+        val variants = manifest?.let { parseShortizleHlsVariants(it, mediaUrl) }.orEmpty()
+        if (variants.isEmpty()) {
+            return emitShortizleMedia(
+                raw = mediaUrl,
+                baseUrl = mediaUrl,
+                pageReferer = pageReferer,
+                callback = callback,
+                forceType = ExtractorLinkType.M3U8,
+                sourceLabel = sourceLabel,
+                qualityHint = qualityHint,
+                allowUnknownMedia = true
+            )
+        }
+
+        var emitted = false
+        variants.forEach { variant ->
+            if (emitShortizleMedia(
+                    raw = variant.url,
+                    baseUrl = mediaUrl,
+                    pageReferer = pageReferer,
+                    callback = callback,
+                    forceType = ExtractorLinkType.M3U8,
+                    sourceLabel = sourceLabel,
+                    qualityHint = variant.quality.takeIf { it > 0 }?.toString() ?: qualityHint,
+                    allowUnknownMedia = true
+                )
+            ) emitted = true
+        }
+        return emitted
     }
 
     private suspend fun emitExternalSources(
@@ -1110,10 +1244,11 @@ class Shortizle : NeonMainAPI() {
                     val responseText = runCatching {
                         val response = app.get(
                             resolveUrl,
-                            headers = siteHeaders + mapOf(
-                                "Accept" to "application/json, text/plain, */*"
+                            headers = playerHeaders + mapOf(
+                                "Referer" to episodePage,
+                                "Accept" to "application/json",
+                                "X-Requested-With" to "XMLHttpRequest"
                             ),
-                            referer = episodePage,
                             cookies = pageCookies,
                             timeout = 7_000L,
                             allowRedirects = true
@@ -1157,7 +1292,16 @@ class Shortizle : NeonMainAPI() {
                     .takeIf { it.isNotBlank() && it != "null" }
                     ?: source.optString("label").takeIf { it.isNotBlank() && it != "null" }
 
-                if (emitShortizleMedia(
+                val didEmit = if (isHls) {
+                    emitShortizleHlsVariants(
+                        mediaUrl = mediaUrl,
+                        pageReferer = mainUrl + "/",
+                        sourceLabel = sourceLabel,
+                        qualityHint = qualityHint,
+                        callback = callback
+                    )
+                } else {
+                    emitShortizleMedia(
                         raw = mediaUrl,
                         baseUrl = episodePage,
                         pageReferer = mainUrl + "/",
@@ -1167,9 +1311,8 @@ class Shortizle : NeonMainAPI() {
                         qualityHint = qualityHint,
                         allowUnknownMedia = true
                     )
-                ) {
-                    emitted = true
                 }
+                if (didEmit) emitted = true
             }
         }
         return emitted
