@@ -960,7 +960,7 @@ class Shortizle : NeonMainAPI() {
      * The generic NeonCore emitter only carries the CloudStream User-Agent and
      * Referer; the Shortizle player sends a browser User-Agent and an Origin.
      */
-    private fun emitShortizleMedia(
+    private suspend fun emitShortizleMedia(
         raw: String,
         baseUrl: String,
         pageReferer: String,
