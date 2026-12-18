@@ -1,4 +1,4 @@
-version = 18
+version = 19
 cloudstream {
     description = "Shortizle kısa ve mini dizi sağlayıcısı"
     authors = listOf("neoncs3")
