@@ -955,6 +955,55 @@ class Shortizle : NeonMainAPI() {
         return results.take(120)
     }
 
+    /**
+     * Preserve the browser request context for Shortizle's signed MBDP streams.
+     * The generic NeonCore emitter only carries the CloudStream User-Agent and
+     * Referer; the Shortizle player sends a browser User-Agent and an Origin.
+     */
+    private fun emitShortizleMedia(
+        raw: String,
+        baseUrl: String,
+        pageReferer: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val normalized = neonNormalizeUrl(raw, baseUrl)
+            .trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
+        if (!neonIsMediaUrl(normalized)) return false
+
+        val sourceName = name
+        val quality = neonMediaQuality(normalized)
+        val qualityName = if (quality > 0) "$sourceName • ${quality}p" else sourceName
+        val origin = runCatching {
+            val uri = URI(pageReferer)
+            if (uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+                "${uri.scheme}://${uri.rawAuthority}"
+            } else {
+                null
+            }
+        }.getOrNull()
+
+        val mediaHeaders = mutableMapOf(
+            "User-Agent" to playerUserAgent,
+            "Accept" to "*/*",
+            "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Referer" to pageReferer
+        )
+        if (!origin.isNullOrBlank()) mediaHeaders["Origin"] = origin
+
+        val link = newExtractorLink(
+            source = sourceName,
+            name = qualityName,
+            url = normalized,
+            type = neonMediaType(normalized)
+        ) {
+            this.referer = pageReferer
+            this.quality = quality
+            this.headers = mediaHeaders
+        }
+        callback(link)
+        return true
+    }
+
     private suspend fun fetchWatchPageText(
         url: String,
         referer: String,
@@ -1053,10 +1102,10 @@ class Shortizle : NeonMainAPI() {
             val normalized = neonNormalizeUrl(raw, base)
                 .trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
             if (!neonIsMediaUrl(normalized)) return false
-            return neonEmitMedia(
-                url = normalized,
-                sourceName = name,
-                referer = pageReferer,
+            return emitShortizleMedia(
+                raw = normalized,
+                baseUrl = base,
+                pageReferer = pageReferer,
                 callback = callback
             )
         }
@@ -1178,7 +1227,7 @@ class Shortizle : NeonMainAPI() {
         if (!html.isNullOrBlank()) {
             seeds.add(html to mediaPage)
             mediaUrlsFromText(html, mediaPage).forEach { direct ->
-                if (neonEmitMedia(direct, name, mediaPage, callback)) return true
+                if (emitShortizleMedia(direct, mediaPage, mediaPage, callback)) return true
             }
         }
 
@@ -1201,7 +1250,7 @@ class Shortizle : NeonMainAPI() {
             if (watchPayload != null) {
                 seeds.add(watchPayload.toString() to mediaPage)
                 mediaUrlsFromText(watchPayload.toString(), mediaPage).forEach { direct ->
-                    if (neonEmitMedia(direct, name, mediaPage, callback)) return true
+                    if (emitShortizleMedia(direct, mediaPage, mediaPage, callback)) return true
                 }
             }
         }

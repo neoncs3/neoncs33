@@ -44,6 +44,9 @@ class NeonPlaybackSmokeTest {
         val name: String,
         val queries: List<String>,
         val directUrls: List<String> = emptyList(),
+        // Use the exact provider LoadLinks payload directly when the page URL and
+        // the CloudStream episode data string are different values.
+        val directData: String? = null,
         val pluginInternalName: String? = null,
         val directOnly: Boolean = false,
         val apiName: String? = null,
@@ -402,12 +405,14 @@ class NeonPlaybackSmokeTest {
         Target(
             name = "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
             queries = emptyList(),
-            // Pass the exact episode data string, including its series-page referer.
-            // This bypasses api.load(series) and really exercises Shortizle.loadLinks().
+            // Use a normal provider result URL plus the exact episode data payload.
+            // This bypasses api.load(series) and exercises Shortizle.loadLinks() directly.
             directUrls = listOf(
-                "https://shortizle.com/watch/iblis-ogretmenimi-ehlilestirdim-he6p/1/1" +
-                    "||https://shortizle.com/icerik/iblis-ogretmenimi-ehlilestirdim-he6p"
+                "https://shortizle.com/icerik/iblis-ogretmenimi-ehlilestirdim-he6p"
             ),
+            directData =
+                "https://shortizle.com/watch/iblis-ogretmenimi-ehlilestirdim-he6p/1/1" +
+                    "||https://shortizle.com/icerik/iblis-ogretmenimi-ehlilestirdim-he6p",
             directOnly = true,
             apiName = "NeonHub",
         ),
@@ -1164,11 +1169,13 @@ class NeonPlaybackSmokeTest {
             // Loading the series page and taking episodes.first() can silently test
             // the *next* episode, hiding per-episode player differences.
             val data = runCatching {
-                if (target.directOnly && result.url in target.directUrls) {
-                    result.url
-                } else {
-                    loadData(api, result)
-                }
+                target.directData?.takeIf { it.isNotBlank() } ?: (
+                    if (target.directOnly && result.url in target.directUrls) {
+                        result.url
+                    } else {
+                        loadData(api, result)
+                    }
+                )
             }.getOrElse {
                 lastError = err(it)
                 null
