@@ -14,8 +14,8 @@ import java.util.Locale
  * Shortizle kısa/mini dizi sağlayıcısı.
  *
  * Katalog verileri Inertia JSON yanıtından okunur ve kısa süreli bellekte tutulur.
- * Dizi bölüm adresleri katalog kaydından oluşturulur; WebView yalnızca video çözümünde
- * yerel HTTP/JavaScript yöntemleri başarısız olursa son çare olarak çağrılır.
+ * Dizi bölüm adresleri katalog kaydından oluşturulur. Video çözümü yalnızca HTTP,
+ * Inertia JSON, iframe ve JavaScript verilerini kullanır; WebView hiç açılmaz.
  */
 class Shortizle : NeonMainAPI() {
     override var mainUrl = "https://shortizle.com"
@@ -907,10 +907,24 @@ class Shortizle : NeonMainAPI() {
             .replace("\\\"", "\"")
 
         val keyPattern = Regex(
-            """(?is)["']?(?:src|file|file_url|source|source_url|url|embed|embed_url|iframe|iframe_url|video_url|video_src|videourl|play_url|playurl|player_url|playerurl|hls|hls_url|playlist|playlist_url|playlisturl|master|master_url|m3u8|m3u8_url|m3u8url|stream|stream_url|media|media_url|mediaurl|manifest|manifest_url|playback_url|playbackurl|content_url|sourceurl)["']?\s*[:=]\s*["']([^"'<>\s]+)["']"""
+            """(?is)["']?(?:src|file|file_url|source|source_url|url|embed|embed_url|iframe|iframe_url|video|video_url|video_src|videosource|video_source|videourl|play_url|playurl|player_url|playerurl|api|api_url|endpoint|endpoint_url|hls|hls_url|playlist|playlist_url|playlisturl|master|master_url|m3u8|m3u8_url|m3u8url|stream|stream_url|streams|media|media_url|mediaurl|manifest|manifest_url|playback|playback_url|playbackurl|content_url|sourceurl)["']?\s*[:=]\s*["']([^"'<>\s]+)["']"""
         )
         val results = LinkedHashSet<String>()
         results.addAll(mediaUrlsFromText(text, baseUrl))
+
+        // Shortizle's player API is hosted separately from the catalogue domain.
+        // Catch its endpoint even when the JS does not assign it to a common "url" key.
+        val providerApiPattern = Regex(
+            """(?i)(?:https?:)?//api\.mybigdramapool\.com/[^"'<>\s\x60]+"""
+        )
+        providerApiPattern.findAll(text).forEach { match ->
+            val rawUrl = match.value.trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
+            val candidate = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
+            val normalized = neonNormalizeUrl(candidate, baseUrl)
+            val uri = runCatching { URI(normalized) }.getOrNull() ?: return@forEach
+            if (uri.host.equals("api.mybigdramapool.com", true)) results.add(normalized)
+        }
+
         keyPattern.findAll(text).forEach { match ->
             val value = neonNormalizeUrl(match.groupValues[1], baseUrl)
                 .trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
@@ -934,15 +948,27 @@ class Shortizle : NeonMainAPI() {
         timeoutMs: Long
     ): String? {
         if (timeoutMs <= 0L) return null
+
+        val mainHost = runCatching { URI(mainUrl).host.orEmpty() }.getOrDefault("")
+        val targetHost = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
+        val fetchSite = when {
+            targetHost.equals(mainHost, ignoreCase = true) -> "same-origin"
+            targetHost.endsWith(".$mainHost", ignoreCase = true) ||
+                mainHost.endsWith(".$targetHost", ignoreCase = true) -> "same-site"
+            else -> "cross-site"
+        }
+
         return runCatching {
             app.get(
                 url,
                 headers = siteHeaders + mapOf(
                     "Referer" to referer,
+                    "Origin" to mainUrl.trimEnd('/'),
                     "Accept" to "*/*",
                     "Sec-Fetch-Dest" to "empty",
                     "Sec-Fetch-Mode" to "cors",
-                    "Sec-Fetch-Site" to "same-origin"
+                    // Player API hosts are cross-site; do not send a false same-origin hint.
+                    "Sec-Fetch-Site" to fetchSite
                 ),
                 referer = referer,
                 timeout = timeoutMs,
@@ -1039,7 +1065,7 @@ class Shortizle : NeonMainAPI() {
                 .map { neonNormalizeUrl(it.attr("src"), base) }
                 .filter { it.endsWith(".js", true) || ".js?" in it.lowercase() }
                 .filter {
-                    Regex("""(?i)(player|video|stream|embed|media|watch|episode|source|app|bundle|chunk)""")
+                    Regex("""(?i)(player|video|stream|embed|media|watch|episode|source|app|main|index|site|bundle|chunk)""")
                         .containsMatchIn(it)
                 }
                 .filterNot {
@@ -1049,7 +1075,7 @@ class Shortizle : NeonMainAPI() {
                         it.contains("/ads", true)
                 }
                 .distinct()
-                .take(2)
+                .take(3)
                 .forEach { enqueue(it, base, pageReferer, script = true) }
         }
 
@@ -1068,7 +1094,7 @@ class Shortizle : NeonMainAPI() {
         ) {
             val candidate = queue.removeFirst()
             if (!visited.add(candidate.url)) continue
-            if (candidate.script && fetchedScripts >= 2) continue
+            if (candidate.script && fetchedScripts >= 3) continue
 
             if (emitMedia(candidate.url, mediaPage, candidate.referer)) return true
 
@@ -1110,25 +1136,43 @@ class Shortizle : NeonMainAPI() {
 
         val seeds = mutableListOf<Pair<String, String>>()
 
-        // First request the same lightweight Inertia JSON format used by the catalogue.
-        // Watch/player properties may contain an API endpoint or direct manifest.
-        val watchPayload = inertiaPageFor(mediaPage, referer)
-        if (watchPayload != null) {
-            seeds.add(watchPayload.toString() to mediaPage)
-            mediaUrlsFromText(watchPayload.toString(), mediaPage).forEach { direct ->
+        // The catalogue is Inertia JSON, but the /watch page contains the actual
+        // player iframe and its JavaScript bundles. Request normal HTML first.
+        val html = fetchPlayerText(mediaPage, referer, 7_000L)
+        if (!html.isNullOrBlank()) {
+            seeds.add(html to mediaPage)
+            mediaUrlsFromText(html, mediaPage).forEach { direct ->
                 if (neonEmitMedia(direct, name, mediaPage, callback)) return true
             }
         }
 
-        // If the route is not an Inertia page, use one short HTTP request instead.
-        if (seeds.isEmpty()) {
-            val html = fetchPlayerText(mediaPage, referer, 5_000L)
-            if (!html.isNullOrBlank()) {
-                seeds.add(html to mediaPage)
+        // Use Inertia only when the ordinary watch page could not be retrieved or
+        // contains no player/API hints. Do not confuse a catalogue JSON response
+        // with a playable URL.
+        val htmlHasPlayerHints = html?.let { page ->
+            val document = runCatching { Jsoup.parse(page, mediaPage) }.getOrNull()
+            mediaUrlsFromText(page, mediaPage).isNotEmpty() ||
+                playerUrlsFromText(page, mediaPage).isNotEmpty() ||
+                document?.let { neonExtractPlayerCandidates(it, mediaPage).isNotEmpty() } == true ||
+                document?.select("script[src]")?.any { script ->
+                    Regex("""(?i)(player|video|stream|embed|media|watch|episode|source|app|main|index|site|bundle|chunk)""")
+                        .containsMatchIn(script.attr("src"))
+                } == true
+        } ?: false
+
+        if (!htmlHasPlayerHints) {
+            val watchPayload = inertiaPageFor(mediaPage, referer)
+            if (watchPayload != null) {
+                seeds.add(watchPayload.toString() to mediaPage)
+                mediaUrlsFromText(watchPayload.toString(), mediaPage).forEach { direct ->
+                    if (neonEmitMedia(direct, name, mediaPage, callback)) return true
+                }
             }
         }
 
-        // No WebView or browser wait: local HTTP, JSON, iframe and player-JS only.
+        if (seeds.isEmpty()) return false
+
+        // HTTP + JSON + iframe + JS only; WebView is never opened.
         return resolveLocally(
             mediaPage = mediaPage,
             referer = referer,
