@@ -231,11 +231,34 @@ class Shortizle : NeonMainAPI() {
         return absolute(value, base)
     }
 
+    private fun posterFromMarkup(raw: String?, base: String): String? {
+        val text = raw.orEmpty()
+            .replace("\\/", "/")
+            .replace("\\u002F", "/")
+            .replace("&#x2F;", "/")
+            .replace("&amp;", "&")
+            .replace("%2F", "/", ignoreCase = true)
+        if (text.isBlank()) return null
+
+        // Shortizle's catalog posters use this stable storage path. The URL can
+        // appear in JSON/JS as an escaped string rather than an img/src attribute.
+        val pattern = Regex(
+            """(?i)(?:https?:)?//[a-z0-9.-]+(?::\d+)?/storage/posters/[a-z0-9][a-z0-9._-]*\.(?:webp|jpe?g|png)(?:\?[^"'<>\s]*)?|/storage/posters/[a-z0-9][a-z0-9._-]*\.(?:webp|jpe?g|png)(?:\?[^"'<>\s]*)?"""
+        )
+        return pattern.findAll(text)
+            .mapNotNull { usablePoster(it.value, base) }
+            .firstOrNull()
+    }
+
     private fun posterFrom(anchor: Element, base: String): String? {
         val targetUrl = absolute(anchor.attr("href"), base) ?: return null
         val targetKey = targetUrl.substringBefore('#').trimEnd('/')
 
         fun posterInside(root: Element): String? {
+            // First catch Shortizle storage poster URLs even when they are embedded
+            // in a data blob, inline script, or escaped JSON instead of an img tag.
+            posterFromMarkup(root.outerHtml(), base)?.let { return it }
+
             // Prefer poster/cover elements, then actual image elements. Do not scan
             // neighbouring cards unless the enclosing node belongs to this one title.
             val nodes = buildList {
@@ -657,7 +680,7 @@ class Shortizle : NeonMainAPI() {
             }
         }
         return candidates.firstNotNullOfOrNull { usablePoster(it, detailUrl) }
-            ?: posterFrom(document.body(), detailUrl)
+            ?: posterFromMarkup(document.html(), detailUrl)
     }
 
     private fun detailPlot(document: Document): String? {
