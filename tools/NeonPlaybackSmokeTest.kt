@@ -1186,6 +1186,13 @@ class NeonPlaybackSmokeTest {
                 continue
             }
 
+            // Direct episode fixtures bypass NeonHubAPI.load(), so their source owner
+            // is not automatically remembered. Register the explicit Shortizle route
+            // before sending the raw episode payload through NeonHubAPI.loadLinks().
+            if (!target.directData.isNullOrBlank()) {
+                NeonHubController.rememberData(NeonHubSettings.HUB_SOURCE_SHORTIZLE, data)
+            }
+
             val (links, linkError) = resolve(api, data)
             lastLinkCount = maxOf(lastLinkCount, links.size)
 
