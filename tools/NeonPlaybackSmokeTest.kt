@@ -1114,12 +1114,20 @@ class NeonPlaybackSmokeTest {
         // Probe the provider origin before attributing an empty video-link list to the
         // plugin. An origin-wide 403/429 or explicit anti-bot interstitial is external
         // blocking, not a Kotlin extraction regression. Keep it visible as BLOCKED.
+        val originProbeUrl = if (api.name.equals("Shortizle", true)) {
+            target.directData
+                ?.substringBefore("||")
+                ?.takeIf { it.startsWith("http", true) }
+                ?: api.mainUrl
+        } else {
+            api.mainUrl
+        }
         val originProbe = runCatching {
             val response = app.get(
-                api.mainUrl,
+                originProbeUrl,
                 headers = mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-                    "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
+                    "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+                    "Accept-Language" to "tr-TR,tr;q=0.9",
                 ),
                 timeout = 8_000L,
                 allowRedirects = true,
