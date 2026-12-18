@@ -109,10 +109,10 @@
     },
     {
         "iconUrl": "https://raw.githubusercontent.com/neoncs3/neoncs33/master/1792415151509.jpg?v=18",
-        "fileHash": "sha256-3dd959157c513b5c01b01e75299b668ddc5e632d0d6bd724c2a077ecfbbe62be",
+        "fileHash": "sha256-5886aa3497fd11646b2525e89f7759db710f3c4e56567af0ba4b5116fec3fad2",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 1216611,
+        "fileSize": 1225131,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -155,10 +155,10 @@
     },
     {
         "iconUrl": "https://shortizle.com/favicon.ico",
-        "fileHash": "sha256-9e729e158ddf05bcb6135138ecbad0aec53e5cd282e60e56fce61f9f0f07fb91",
+        "fileHash": "sha256-239eea5aac7b97efa1149abe1836834c24ce76b24bfbd51c4ebe37de68025a2a",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 95600,
+        "fileSize": 105182,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -167,7 +167,7 @@
         "tvTypes": [
             "TvSeries"
         ],
-        "version": 17,
+        "version": 19,
         "internalName": "Shortizle",
         "description": "Shortizle k\u0131sa ve mini dizi sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/Shortizle.cs3",
