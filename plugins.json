@@ -1,10 +1,10 @@
 [
     {
         "iconUrl": "https://asyawatch.com/favicon.ico",
-        "fileHash": "sha256-c83cc2385c331ca935da1e53f045de3d8396def9d336432ab1be20c08d99a353",
+        "fileHash": "sha256-1c5dba4d957e18a7be2feb4a2722a5408ebedefd54f1b68a18337ad4b4369abb",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 81024,
+        "fileSize": 90236,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -14,7 +14,7 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 12,
+        "version": 13,
         "internalName": "AsyaWatch",
         "description": "AsyaWatch film ve dizi sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AsyaWatch.cs3",
