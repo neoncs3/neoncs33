@@ -400,7 +400,7 @@ class NeonPlaybackSmokeTest {
             name = "Shortizle • Aksiyon afiş testi",
             queries = emptyList(),
             catalogPosterOnly = true,
-            apiName = "NeonHub",
+            apiName = "Shortizle",
         ),
         Target(
             name = "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
@@ -414,7 +414,7 @@ class NeonPlaybackSmokeTest {
                 "https://shortizle.com/watch/iblis-ogretmenimi-ehlilestirdim-he6p/1/1" +
                     "||https://shortizle.com/icerik/iblis-ogretmenimi-ehlilestirdim-he6p",
             directOnly = true,
-            apiName = "NeonHub",
+            apiName = "Shortizle",
         ),
     )
 
@@ -1042,7 +1042,8 @@ class NeonPlaybackSmokeTest {
         target: Target,
     ): Result {
         val page = api.mainPage.firstOrNull {
-            it.name.contains("Shortizle", true) && it.name.contains("Aksiyon", true)
+            it.name.contains("Aksiyon", true) &&
+                (api.name.equals("Shortizle", true) || it.name.contains("Shortizle", true))
         } ?: return Result(
             target.name,
             "FAIL",
@@ -1189,7 +1190,10 @@ class NeonPlaybackSmokeTest {
             // Direct episode fixtures bypass NeonHubAPI.load(), so they do not get
             // an owner entry. Use NeonHubAPI's normal packed-data format directly;
             // this keeps the smoke test independent from plugin-internal classes.
-            val routedData = if (!target.directData.isNullOrBlank()) {
+            val routedData = if (
+                !target.directData.isNullOrBlank() &&
+                (target.apiName ?: target.name).equals("NeonHub", ignoreCase = true)
+            ) {
                 "__NEONHUB_DATA__::neonhub_source_shortizle::$data"
             } else {
                 data
