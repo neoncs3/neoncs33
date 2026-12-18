@@ -20,8 +20,8 @@ Not: Bu rapor kaynak kodunun yapısını ve site HTTP erişimini ölçer; gerçe
 - Load: ✅
 - LoadLinks: ✅
 - Metadata: ✅
-- Video resolver: ✅
-- Subtitles: ✅
+- Video resolver: ❌
+- Subtitles: ❌
 - Cache/fallback: ✅
 - TMDB playback yasağı: ✅
 
