@@ -43,43 +43,12 @@ class Shortizle : NeonMainAPI() {
             "Referer" to (mainUrl + "/")
         )
 
+    // Keep the home page lightweight: core rows plus the four most-used genres.
     private val genrePages = listOf(
-        "Aile" to "aile",
         "Aksiyon" to "aksiyon",
-        "Animasyon" to "animasyon",
         "Aşk" to "ask",
-        "Bebek & Çocuk" to "bebek-cocuk",
-        "Bilim Kurgu" to "bilim-kurgu",
-        "Boşanma & Pişmanlık" to "bosanma-pismanlik",
-        "Dahi" to "dahi",
         "Dram" to "dram",
-        "Evlilik" to "evlilik",
-        "Fantastik" to "fantastik",
-        "Gençlik & Okul" to "genclik-okul",
-        "Gerilim & Gizem" to "gerilim-gizem",
-        "Gizli Kimlik" to "gizli-kimlik",
-        "Güçlü Kadın" to "guclu-kadin",
-        "Güçlünün Dönüşü" to "guclunun-donusu",
-        "İhanet & Aldatma" to "ihanet-aldatma",
-        "İntikam" to "intikam",
-        "Komedi" to "komedi",
-        "Korku & Kıyamet" to "korku-kiyamet",
-        "Kurt Adam & Doğaüstü" to "kurt-adam-dogaustu",
-        "LGBTQ+" to "lgbtq",
-        "Life OL" to "life-ol",
-        "Mafya & Suç" to "mafya-suc",
-        "Military" to "military",
-        "Milyarder & CEO" to "milyarder-ceo",
-        "Mistaken Identity" to "mistaken-identity",
-        "Modern" to "modern",
-        "Ofis & Meslek" to "ofis-meslek",
-        "Second Chance" to "second-chance",
-        "Sistem & Oyun Dünyası" to "sistem-oyun-dunyasi",
-        "Super Power" to "super-power",
-        "Tarih & Saray" to "tarih-saray",
-        "Yaş Farkı" to "yas-farki",
-        "Yeniden Doğuş & Zaman Yolculuğu" to "yeniden-dogus-zaman-yolculugu",
-        "Yetişkin" to "yetiskin"
+        "Komedi" to "komedi"
     )
 
     override val mainPage = buildList {
