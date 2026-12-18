@@ -322,60 +322,178 @@ class AsyaWatchProvider : MainAPI() {
             app.get(data, headers = headers, referer = "$mainUrl/")
         }.getOrNull() ?: return false
 
-        val pageText = pageResponse.text
-            .replace("\\\"", "\"")
-            .replace("\\/", "/")
+        if (pageResponse.code == 429) {
+            throw ErrorLoadingException("AsyaWatch: oynatıcı hız sınırına ulaştı (HTTP 429)")
+        }
+
+        val pageText = pageResponse.text.replace("\\\"", "\"").replace("\\/", "/")
         val document = pageResponse.document
         val candidates = linkedSetOf<String>()
         candidates.addAll(extractPageCandidates(pageText, data))
         candidates.addAll(extractPageSourceEmbeds(document, data))
 
-        // AsyaWatch sayfasındaki JSON player tanımlarından embed adreslerini al.
         Regex("""(?i)["'](?:src|master)["']\s*:\s*["'](https?://[^"']+)["']""")
             .findAll(pageText)
             .map { cleanUrl(it.groupValues[1]) }
             .filter {
-                it.contains("pichive", true) ||
-                    it.contains("hotlinger", true) ||
-                    it.contains("playru", true) ||
-                    it.isMediaUrl()
+                it.contains("pichive", true) || it.contains("hotlinger", true) ||
+                    it.contains("playru", true) || it.isMediaUrl()
             }
             .forEach(candidates::add)
 
-        // Bazı sayfalarda iframe URL'si yalnızca HTML niteliğinde yer alıyor.
-        document.select(
-            "iframe[src], iframe[data-src], video[src], video source[src], source[src]"
-        ).forEach { element ->
-            val raw = sequenceOf(element.attr("src"), element.attr("data-src"))
-                .firstOrNull { it.isNotBlank() }
-            absoluteUrl(raw, data)?.let(candidates::add)
+        Regex("""(?is)<iframe[^>]+(?:data-src|src)=["'](https?://[^"']+)["']""")
+            .findAll(pageText)
+            .map { cleanUrl(it.groupValues[1]).replace("&amp;", "&") }
+            .filter { !it.contains("youtube", true) && !it.contains("google", true) }
+            .forEach(candidates::add)
+
+        document.select("iframe[src], iframe[data-src], video[src], video source[src], source[src]")
+            .forEach { element ->
+                val raw = sequenceOf(element.attr("src"), element.attr("data-src"))
+                    .firstOrNull { it.isNotBlank() }
+                absoluteUrl(raw, data)?.let(candidates::add)
+            }
+
+        data class SubtitleCandidate(
+            val url: String,
+            val label: String,
+            val referer: String,
+            val priority: Int,
+        )
+
+        val subtitleCandidates = ArrayList<SubtitleCandidate>()
+        val seenSubtitles = hashSetOf<String>()
+
+        fun addSubtitle(rawUrl: String?, rawLabel: String?, referer: String) {
+            val url = absoluteUrl(rawUrl, referer) ?: return
+            val label = rawLabel?.trim().orEmpty().ifBlank { "Türkçe" }
+            if (!seenSubtitles.add(url)) return
+            val normalized = label.lowercase()
+            val priority = when {
+                normalized.contains("türk") || normalized.contains("turk") || normalized == "tr" -> 0
+                normalized.contains("ing") || normalized.contains("eng") || normalized == "en" -> 1
+                else -> 2
+            }
+            subtitleCandidates.add(SubtitleCandidate(url, label, referer, priority))
         }
 
+        fun extractBalancedObject(html: String, marker: String): String? {
+            val markerAt = html.indexOf(marker)
+            if (markerAt < 0) return null
+            val start = html.indexOf('{', markerAt)
+            if (start < 0) return null
+            var depth = 0
+            var inString = false
+            var escaped = false
+            for (index in start until html.length) {
+                val char = html[index]
+                if (inString) {
+                    if (escaped) escaped = false
+                    else if (char == '\\') escaped = true
+                    else if (char == '"') inString = false
+                } else {
+                    when (char) {
+                        '"' -> inString = true
+                        '{' -> depth++
+                        '}' -> {
+                            depth--
+                            if (depth == 0) return html.substring(start, index + 1)
+                        }
+                    }
+                }
+            }
+            return null
+        }
+
+        val playbackHeaders = headers + mapOf("Accept" to "*/*")
         var found = false
+        var rateLimited = false
+
+        suspend fun emitHlsVariants(rawUrl: String, label: String, referer: String): Boolean {
+            val url = cleanUrl(rawUrl)
+            val requestHeaders = playbackHeaders + mapOf("Referer" to referer)
+            val manifest = runCatching {
+                app.get(url, headers = requestHeaders, referer = referer).text
+            }.getOrNull().orEmpty()
+            val lines = manifest.lines()
+            val emittedVariants = linkedSetOf<String>()
+
+            if (manifest.trimStart().startsWith("#EXTM3U")) {
+                for (index in lines.indices) {
+                    val info = lines[index].trim()
+                    if (!info.startsWith("#EXT-X-STREAM-INF:", true)) continue
+                    val uriLine = lines.drop(index + 1)
+                        .firstOrNull { it.isNotBlank() && !it.trimStart().startsWith("#") }
+                        ?.trim() ?: continue
+                    val variantUrl = absoluteUrl(uriLine, url) ?: continue
+                    if (!emittedVariants.add(variantUrl)) continue
+
+                    val quality = Regex("""(?i)RESOLUTION=\d+x(\d+)""")
+                        .find(info)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        ?: Regex("""(?i)NAME=["']?(\d{3,4})p?["']?""")
+                            .find(info)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        ?: Regex("""(?i)BANDWIDTH=(\d+)""")
+                            .find(info)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                            ?.let { bandwidth ->
+                                when {
+                                    bandwidth >= 4_500_000 -> 1080
+                                    bandwidth >= 2_500_000 -> 720
+                                    bandwidth >= 1_000_000 -> 480
+                                    bandwidth >= 500_000 -> 360
+                                    else -> 240
+                                }
+                            } ?: Qualities.Unknown.value
+
+                    callback(
+                        newExtractorLink(
+                            name,
+                            if (quality > 0) "$label " + quality + "p" else label,
+                            variantUrl,
+                            ExtractorLinkType.M3U8,
+                        ) {
+                            this.referer = referer
+                            this.quality = quality
+                            this.headers = requestHeaders
+                        }
+                    )
+                }
+            }
+
+            if (emittedVariants.isEmpty()) {
+                callback(newExtractorLink(name, label, url, ExtractorLinkType.M3U8) {
+                    this.referer = referer
+                    this.quality = Qualities.Unknown.value
+                    this.headers = requestHeaders
+                })
+            }
+            return true
+        }
+
+        fun emitDirectMedia(url: String, label: String, referer: String) {
+            val clean = cleanUrl(url)
+            val path = clean.substringBefore('?').substringBefore('#').lowercase()
+            val type = if (path.endsWith(".mpd")) ExtractorLinkType.DASH else ExtractorLinkType.VIDEO
+            callback(newExtractorLink(name, label, clean, type) {
+                this.referer = referer
+                this.quality = Qualities.Unknown.value
+                this.headers = playbackHeaders + mapOf("Referer" to referer)
+            })
+        }
 
         for (candidate in candidates) {
             if (candidate.isMediaUrl()) {
-                val path = candidate.substringBefore('?').lowercase()
-                val type = if (path.endsWith(".mp4") || path.endsWith(".webm")) {
-                    ExtractorLinkType.VIDEO
-                } else if (path.endsWith(".mpd")) {
-                    ExtractorLinkType.DASH
+                val path = candidate.substringBefore('?').substringBefore('#').lowercase()
+                if (path.endsWith(".m3u8")) {
+                    if (emitHlsVariants(candidate, "AsyaWatch", "$mainUrl/")) found = true
                 } else {
-                    ExtractorLinkType.M3U8
+                    emitDirectMedia(candidate, "AsyaWatch", "$mainUrl/")
+                    found = true
                 }
-                callback(
-                    newExtractorLink(name, "AsyaWatch", candidate, type) {
-                        this.referer = "$mainUrl/"
-                        this.quality = Qualities.Unknown.value
-                        this.headers = mapOf("User-Agent" to ua, "Referer" to "$mainUrl/")
-                    }
-                )
-                found = true
                 continue
             }
 
-            // Yeni FourPichive oynatıcısı NP_CONFIG -> gate proof -> nm.php kullanır.
-            val candidateHost = runCatching { URI(candidate).host.orEmpty().lowercase() }.getOrDefault("")
+            val candidateHost = runCatching { URI(candidate).host.orEmpty().lowercase() }
+                .getOrDefault("")
             if (candidateHost == "four.pichive.online" ||
                 candidateHost.endsWith(".four.pichive.online")
             ) {
@@ -388,13 +506,16 @@ class AsyaWatchProvider : MainAPI() {
                 }
             }
 
-            // Embed sunucusunu kendi domain'i ve referer'iyle aç.
-            var candidateFound = false
-            val embed = runCatching {
-                app.get(candidate, headers = headers, referer = "$mainUrl/").text
+            val embedResponse = runCatching {
+                app.get(
+                    candidate,
+                    headers = headers + mapOf("Referer" to data),
+                    referer = data,
+                    allowRedirects = true,
+                )
             }.getOrNull()
 
-            if (embed.isNullOrBlank()) {
+            if (embedResponse == null) {
                 var extractorFound = false
                 runCatching {
                     loadExtractor(candidate, data, subtitleCallback) { link ->
@@ -405,119 +526,140 @@ class AsyaWatchProvider : MainAPI() {
                 if (extractorFound) found = true
                 continue
             }
+            if (embedResponse.code == 429) {
+                rateLimited = true
+                continue
+            }
 
-            val origin = Regex("""^https?://[^/]+""")
-                .find(candidate)?.value
-            val token = Regex("""(?i)openPlayer\s*\(\s*['"]([^'"]+)""")
+            val embed = embedResponse.text
+            val origin = runCatching {
+                URI(candidate).let { it.scheme + "://" + it.authority }
+            }.getOrNull() ?: continue
+
+            // NP_CONFIG içindeki altyazılar; tok varsa nsub.php adresini proof ile imzala.
+            extractBalancedObject(embed, "NP_CONFIG")?.let { rawConfig ->
+                val config = runCatching { JSONObject(rawConfig) }.getOrNull()
+                val subtitles = config?.optJSONArray("subtitles")
+                if (subtitles != null) {
+                    for (index in 0 until subtitles.length()) {
+                        val item = subtitles.optJSONObject(index) ?: continue
+                        val token = item.optString("tok").trim()
+                        val rawUrl = item.optString("url").trim()
+                        val subtitleUrl = when {
+                            token.isNotBlank() -> pichiveSign(
+                                embed,
+                                "$origin/nsub.php?v=" + URLEncoder.encode(token, "UTF-8"),
+                            )
+                            rawUrl.isNotBlank() -> absoluteUrl(rawUrl, candidate) ?: rawUrl
+                            else -> ""
+                        }
+                        val label = item.optString("label")
+                            .ifBlank { item.optString("lang") }
+                            .ifBlank { "Türkçe" }
+                        addSubtitle(subtitleUrl, label, candidate)
+                    }
+                }
+            }
+
+            // openPlayer(id) -> source2.php -> playlist JSON.
+            val playerId = Regex("""(?i)openPlayer\s*\(\s*['"]([^'"]+)""")
                 .find(embed)?.groupValues?.getOrNull(1)
+            var gotFromPlaylist = false
 
-            // Asıl kaynak API'si bölüm sayfasının değil embed sunucusunun domain'inde.
-            if (!origin.isNullOrBlank() && !token.isNullOrBlank()) {
+            if (!playerId.isNullOrBlank()) {
+                val sourceUrl = "$origin/source2.php?v=" + URLEncoder.encode(playerId, "UTF-8")
                 val sourceText = runCatching {
                     app.get(
-                        "$origin/source2.php?v=$token",
+                        sourceUrl,
                         headers = headers + mapOf("Accept" to "application/json", "Referer" to candidate),
                         referer = candidate,
                     ).text.replace("\\/", "/")
                 }.getOrNull().orEmpty()
 
-                val playlistArray = runCatching {
+                val playlist = runCatching {
                     JSONObject(sourceText).optJSONArray("playlist")
                 }.getOrNull()
 
-                if (playlistArray != null) {
-                    for (i in 0 until playlistArray.length()) {
-                        val item = playlistArray.optJSONObject(i) ?: continue
-                        val label = item.optString("title").trim().ifBlank { "AsyaWatch" }
-                        val sources = item.optJSONArray("sources") ?: continue
+                if (playlist != null) {
+                    for (playlistIndex in 0 until playlist.length()) {
+                        val item = playlist.optJSONObject(playlistIndex) ?: continue
+                        val sourceLabel = item.optString("title").trim().ifBlank { "AsyaWatch" }
 
-                        for (j in 0 until sources.length()) {
-                            val rawFile = sources.optJSONObject(j)
-                                ?.optString("file")
-                                ?.takeIf { it.startsWith("http", true) }
-                                ?: continue
-                            val master = if (rawFile.contains("m.php", ignoreCase = true)) {
-                                rawFile.replace("m.php", "master.m3u8", ignoreCase = true)
-                            } else {
-                                rawFile
+                        val tracks = item.optJSONArray("tracks")
+                        if (tracks != null) {
+                            for (trackIndex in 0 until tracks.length()) {
+                                val track = tracks.optJSONObject(trackIndex) ?: continue
+                                val kind = track.optString("kind").lowercase()
+                                if (!kind.contains("caption") && !kind.contains("sub")) continue
+                                val file = track.optString("file").ifBlank { track.optString("src") }
+                                val label = track.optString("label")
+                                    .ifBlank { track.optString("lang") }
+                                    .ifBlank { "Türkçe" }
+                                addSubtitle(file, label, candidate)
                             }
-                            val path = master.substringBefore('?').lowercase()
-                            val type = if (path.endsWith(".mp4") || path.endsWith(".webm")) {
-                                ExtractorLinkType.VIDEO
-                            } else if (path.endsWith(".mpd")) {
-                                ExtractorLinkType.DASH
-                            } else {
-                                ExtractorLinkType.M3U8
+                        }
+
+                        val sources = item.optJSONArray("sources") ?: continue
+                        for (sourceIndex in 0 until sources.length()) {
+                            val source = sources.optJSONObject(sourceIndex) ?: continue
+                            val rawFile = source.optString("file")
+                                .ifBlank { source.optString("src") }
+                                .replace("\\/", "/")
+                            if (rawFile.isBlank()) continue
+
+                            var streamUrl = absoluteUrl(rawFile, origin) ?: continue
+                            if (streamUrl.contains("m.php", true)) {
+                                streamUrl = streamUrl.replace("m.php", "master.m3u8", ignoreCase = true)
                             }
-                            callback(
-                                newExtractorLink(name, label, master, type) {
-                                    this.referer = candidate
-                                    this.quality = Qualities.Unknown.value
-                                    this.headers = mapOf(
-                                        "User-Agent" to ua,
-                                        "Referer" to candidate,
-                                    )
-                                }
-                            )
-                            candidateFound = true
+
+                            val path = streamUrl.substringBefore('?').substringBefore('#').lowercase()
+                            when {
+                                path.endsWith(".mp4") || path.endsWith(".webm") ->
+                                    emitDirectMedia(streamUrl, sourceLabel, candidate)
+                                path.endsWith(".mpd") -> callback(
+                                    newExtractorLink(name, sourceLabel, streamUrl, ExtractorLinkType.DASH) {
+                                        this.referer = candidate
+                                        this.quality = Qualities.Unknown.value
+                                        this.headers = playbackHeaders + mapOf("Referer" to candidate)
+                                    }
+                                )
+                                else -> emitHlsVariants(streamUrl, sourceLabel, candidate)
+                            }
                             found = true
+                            gotFromPlaylist = true
                         }
                     }
                 }
             }
 
-            // Pichive player'larında master/file URL'si proof-of-work imzası ister.
+            // Player sayfasında gömülü master/file adresleri.
             val rawMasters = Regex(
-                """"(?:master|file)"\s*:\s*"(https?://[^"]+)"""",
-                RegexOption.IGNORE_CASE,
-            ).findAll(embed).map { it.groupValues[1].replace("\\/", "/") }.distinct()
+                """(?i)["'](?:master|file)["']\s*:\s*["'](https?://[^"']+)["']"""
+            ).findAll(embed)
+                .map { cleanUrl(it.groupValues[1]) }
+                .distinct()
+                .toList()
 
             for (rawMaster in rawMasters) {
-                val master = pichiveSign(embed, rawMaster)
-                val playlist = runCatching {
-                    app.get(
-                        master,
-                        headers = headers + mapOf("Accept" to "*/*", "Referer" to candidate),
-                        referer = candidate,
-                    ).text
-                }.getOrNull().orEmpty()
-
-                if (!playlist.startsWith("#EXTM3U") &&
-                    !master.contains("pichive.online", ignoreCase = true)
-                ) {
-                    continue
-                }
-
-                callback(
-                    newExtractorLink(name, "AsyaWatch", master, ExtractorLinkType.M3U8) {
-                        this.referer = candidate
-                        this.quality = Qualities.Unknown.value
-                        this.headers = mapOf(
-                            "User-Agent" to ua,
-                            "Referer" to candidate,
-                        )
-                    }
-                )
-                candidateFound = true
-                found = true
+                val signedMaster = pichiveSign(embed, rawMaster)
+                if (emitHlsVariants(signedMaster, "AsyaWatch", candidate)) found = true
             }
 
-            // Pichive dışındaki embed sağlayıcıları CloudStream extractor'larına bırak.
-            if (!candidateFound) {
+            if (!gotFromPlaylist && rawMasters.isEmpty()) {
+                var extractorFound = false
                 runCatching {
                     loadExtractor(candidate, data, subtitleCallback) { link ->
                         callback(link)
-                        candidateFound = true
-                        found = true
+                        extractorFound = true
                     }
                 }
+                if (extractorFound) found = true
             }
         }
 
-        // Eski sayfa tipinde player token'ı bölüm sayfasında doğrudan bulunabiliyor.
-        // Yeni embed çözümlemesi bağlantı bulamadıysa geriye dönük uyumluluk olarak dene.
+        // Eski sayfalarda oynatıcı kimliği bölüm sayfasında da bulunabilir.
         if (!found) {
-            val videoId = sequenceOf(
+            val pagePlayerId = sequenceOf(
                 Regex("""(?i)window\.openPlayer\s*\(\s*['"]([^'"]+)['"]""")
                     .find(pageText)?.groupValues?.getOrNull(1),
                 Regex("""(?i)[?&]v=([\w-]+)""")
@@ -526,8 +668,8 @@ class AsyaWatchProvider : MainAPI() {
                     .find(pageText)?.groupValues?.getOrNull(1),
             ).firstOrNull { !it.isNullOrBlank() }
 
-            if (!videoId.isNullOrBlank()) {
-                val sourceUrl = "$mainUrl/source2.php?v=$videoId"
+            if (!pagePlayerId.isNullOrBlank()) {
+                val sourceUrl = "$mainUrl/source2.php?v=" + URLEncoder.encode(pagePlayerId, "UTF-8")
                 val sourceText = runCatching {
                     app.get(
                         sourceUrl,
@@ -535,41 +677,53 @@ class AsyaWatchProvider : MainAPI() {
                         referer = data,
                     ).text.replace("\\/", "/")
                 }.getOrNull().orEmpty()
+                val playlist = runCatching {
+                    JSONObject(sourceText).optJSONArray("playlist")
+                }.getOrNull()
 
-                val streams = buildSet {
-                    mediaRegex.findAll(sourceText).forEach { add(cleanUrl(it.value)) }
-                    playerUrlRegex.findAll(sourceText).forEach { add(cleanUrl(it.groupValues[1])) }
-                    runCatching { JSONObject(sourceText) }.getOrNull()?.let { json ->
-                        listOf("src", "master", "file", "url").forEach { key ->
-                            json.optString(key).takeIf { it.isNotBlank() }?.let(::add)
+                if (playlist != null) {
+                    for (playlistIndex in 0 until playlist.length()) {
+                        val item = playlist.optJSONObject(playlistIndex) ?: continue
+                        val label = item.optString("title").ifBlank { "AsyaWatch" }
+                        val sources = item.optJSONArray("sources") ?: continue
+                        for (sourceIndex in 0 until sources.length()) {
+                            val source = sources.optJSONObject(sourceIndex) ?: continue
+                            val rawFile = source.optString("file").ifBlank { source.optString("src") }
+                            val streamUrl = absoluteUrl(rawFile, mainUrl) ?: continue
+                            val path = streamUrl.substringBefore('?').lowercase()
+                            when {
+                                path.endsWith(".mp4") || path.endsWith(".webm") ->
+                                    emitDirectMedia(streamUrl, label, data)
+                                path.endsWith(".mpd") -> callback(
+                                    newExtractorLink(name, label, streamUrl, ExtractorLinkType.DASH) {
+                                        this.referer = data
+                                        this.quality = Qualities.Unknown.value
+                                        this.headers = playbackHeaders + mapOf("Referer" to data)
+                                    }
+                                )
+                                else -> emitHlsVariants(streamUrl, label, data)
+                            }
+                            found = true
                         }
                     }
-                }
-                for (stream in streams) {
-                    if (!stream.isMediaUrl()) continue
-                    if (emitMedia(stream, data, callback)) found = true
                 }
             }
         }
 
-        // Mevcut sayfa içi track altyazıları video çözümleme sonrasında raporlanır.
-        document.select("track[src], track[data-src]").forEach { track ->
-            val raw = track.attr("src").ifBlank { track.attr("data-src") }
-            val subtitle = absoluteUrl(raw, data) ?: return@forEach
+        // Altyazıları Türkçe, İngilizce, diğerleri sırasıyla bildir.
+        subtitleCandidates.sortedBy { it.priority }.take(8).forEach { subtitle ->
             runCatching {
                 subtitleCallback(
-                    newSubtitleFile(
-                        lang = track.attr("label").ifBlank {
-                            track.attr("srclang").ifBlank { "Türkçe" }
-                        },
-                        url = subtitle,
-                    ) {
-                        headers = mapOf("User-Agent" to ua, "Referer" to data)
+                    newSubtitleFile(lang = subtitle.label, url = subtitle.url) {
+                        headers = headers + mapOf("Referer" to subtitle.referer)
                     }
                 )
             }
         }
 
+        if (!found && rateLimited) {
+            throw ErrorLoadingException("AsyaWatch: oynatıcı hız limiti (HTTP 429)")
+        }
         return found
     }
 
