@@ -89,6 +89,8 @@ class Shortizle : NeonMainAPI() {
         const val INERTIA_CACHE_TTL_MS = 60_000L
         const val INERTIA_STALE_TTL_MS = 300_000L
         const val TITLE_CACHE_TTL_MS = 600_000L
+        const val INERTIA_INITIAL_VERSION = "69f75c29d32c36921120743529f7247a"
+        const val INERTIA_VERSION_CACHE_TTL_MS = 86_400_000L
     }
 
     private fun parseInertiaPayload(raw: String?): JSONObject? {
@@ -119,6 +121,8 @@ class Shortizle : NeonMainAPI() {
             remove("Pragma")
             this["Accept"] = "text/html, application/xhtml+xml"
             this["X-Inertia"] = "true"
+            this["X-Inertia-Version"] =
+                NeonMemoryCache.get("shortizle:inertia:version") ?: INERTIA_INITIAL_VERSION
             this["X-Requested-With"] = "XMLHttpRequest"
             this["Sec-Fetch-Dest"] = "empty"
             this["Sec-Fetch-Mode"] = "cors"
@@ -138,6 +142,15 @@ class Shortizle : NeonMainAPI() {
 
         val payload = parseInertiaPayload(body)
         if (payload != null) {
+            payload.optString("version")
+                .takeIf { it.isNotBlank() && it != "null" }
+                ?.let { version ->
+                    NeonMemoryCache.put(
+                        "shortizle:inertia:version",
+                        version,
+                        INERTIA_VERSION_CACHE_TTL_MS
+                    )
+                }
             NeonMemoryCache.put(cacheKey, body.orEmpty(), INERTIA_CACHE_TTL_MS)
             NeonMemoryCache.put(cacheKey + ":stale", body.orEmpty(), INERTIA_STALE_TTL_MS)
             return payload
