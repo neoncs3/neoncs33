@@ -964,19 +964,33 @@ class Shortizle : NeonMainAPI() {
         raw: String,
         baseUrl: String,
         pageReferer: String,
-        callback: (ExtractorLink) -> Unit
+        callback: (ExtractorLink) -> Unit,
+        forceType: ExtractorLinkType? = null,
+        sourceLabel: String? = null,
+        qualityHint: String? = null,
+        allowUnknownMedia: Boolean = false
     ): Boolean {
         val normalized = neonNormalizeUrl(raw, baseUrl)
             .trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
-        if (!neonIsMediaUrl(normalized)) return false
+        if (!neonIsMediaUrl(normalized) && forceType == null && !allowUnknownMedia) return false
 
         val sourceName = name
-        val quality = neonMediaQuality(normalized)
-        val qualityName = if (quality > 0) "$sourceName • ${quality}p" else sourceName
+        val hintedQuality = Regex("""(?<!\d)(2160|1440|1080|720|576|540|480|360|240)(?:p)?(?!\d)""")
+            .find(qualityHint.orEmpty())
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.toIntOrNull()
+            ?: 0
+        val quality = hintedQuality.takeIf { it > 0 } ?: neonMediaQuality(normalized)
+        val qualityName = buildList {
+            add(sourceName)
+            sourceLabel?.trim()?.takeIf { it.isNotBlank() }?.let { add(it.take(32)) }
+            if (quality > 0) add(quality.toString() + "p")
+        }.joinToString(" • ")
         val origin = runCatching {
             val uri = URI(pageReferer)
             if (uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
-                "${uri.scheme}://${uri.rawAuthority}"
+                uri.scheme + "://" + uri.rawAuthority
             } else {
                 null
             }
@@ -994,7 +1008,7 @@ class Shortizle : NeonMainAPI() {
             source = sourceName,
             name = qualityName,
             url = normalized,
-            type = neonMediaType(normalized)
+            type = forceType ?: neonMediaType(normalized)
         ) {
             this.referer = pageReferer
             this.quality = quality
@@ -1004,14 +1018,19 @@ class Shortizle : NeonMainAPI() {
         return true
     }
 
-    private suspend fun fetchWatchPageText(
+    private data class ShortizleWatchPage(
+        val text: String,
+        val cookies: Map<String, String>
+    )
+
+    private suspend fun fetchWatchPage(
         url: String,
         referer: String,
         timeoutMs: Long
-    ): String? {
+    ): ShortizleWatchPage? {
         if (timeoutMs <= 0L) return null
         return runCatching {
-            app.get(
+            val response = app.get(
                 url,
                 headers = siteHeaders + mapOf(
                     "Referer" to referer,
@@ -1023,8 +1042,137 @@ class Shortizle : NeonMainAPI() {
                 referer = referer,
                 timeout = timeoutMs,
                 allowRedirects = true
-            ).takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
+            )
+            if (!response.isSuccessful) return@runCatching null
+            val body = response.text.takeIf { it.isNotBlank() } ?: return@runCatching null
+            ShortizleWatchPage(body, response.cookies)
         }.getOrNull()
+    }
+
+    private fun playerPageProps(raw: String): JSONObject? {
+        parseInertiaPayload(raw)?.optJSONObject("props")?.let { return it }
+
+        val document = runCatching { Jsoup.parse(raw, mainUrl) }.getOrNull() ?: return null
+        val candidates = buildList {
+            document.select("script[data-page]").forEach { node ->
+                node.data().ifBlank { node.html() }
+                    .takeIf { it.isNotBlank() }
+                    ?.let(::add)
+                node.attr("data-page").takeIf { it.isNotBlank() }?.let(::add)
+            }
+            document.select("[data-page]").forEach { node ->
+                node.attr("data-page").takeIf { it.isNotBlank() }?.let(::add)
+            }
+        }.distinct()
+
+        var fallback: JSONObject? = null
+        for (candidate in candidates) {
+            val decoded = candidate.trim()
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&amp;", "&")
+            val root = runCatching { JSONObject(decoded) }.getOrNull() ?: continue
+            val props = root.optJSONObject("props") ?: root.takeIf { it.has("externalSources") }
+            if (props?.has("externalSources") == true) return props
+            if (fallback == null) fallback = props
+        }
+        return fallback
+    }
+
+    private suspend fun emitExternalSources(
+        props: JSONObject,
+        episodePage: String,
+        pageCookies: Map<String, String>,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val externalSources = props.optJSONObject("externalSources") ?: return false
+        var emitted = false
+        val keys = externalSources.keys()
+
+        while (keys.hasNext()) {
+            val sourceLabel = keys.next()
+            if (sourceLabel.contains("fragman", ignoreCase = true)) continue
+            val entries = externalSources.optJSONArray(sourceLabel) ?: continue
+
+            for (index in 0 until entries.length()) {
+                val source = entries.optJSONObject(index) ?: continue
+                val directUrl = source.optString("url").trim()
+                    .takeUnless { it.isBlank() || it == "null" }
+                    .orEmpty()
+                val resolvePath = source.optString("resolve_url").trim()
+                    .takeUnless { it.isBlank() || it == "null" }
+                    .orEmpty()
+
+                var streamUrl = directUrl
+                if (streamUrl.isBlank() && resolvePath.isNotBlank()) {
+                    val resolveUrl = absolute(resolvePath, mainUrl) ?: continue
+                    val responseText = runCatching {
+                        val response = app.get(
+                            resolveUrl,
+                            headers = siteHeaders + mapOf(
+                                "Accept" to "application/json, text/plain, */*"
+                            ),
+                            referer = episodePage,
+                            cookies = pageCookies,
+                            timeout = 7_000L,
+                            allowRedirects = true
+                        )
+                        response.takeIf { it.isSuccessful }?.text
+                    }.getOrNull()
+
+                    if (!responseText.isNullOrBlank()) {
+                        streamUrl = runCatching {
+                            JSONObject(responseText).optString("url").trim()
+                        }.getOrNull().orEmpty()
+                        if (streamUrl.isBlank() && responseText.trim().startsWith("http", true)) {
+                            streamUrl = responseText.trim()
+                        }
+                    }
+                }
+
+                val mediaUrl = absolute(streamUrl, episodePage) ?: continue
+
+                val subtitlePath = source.optString("subtitle_url").trim()
+                    .takeUnless { it.isBlank() || it == "null" }
+                    .orEmpty()
+                if (subtitlePath.isNotBlank()) {
+                    val subtitleUrl = absolute(subtitlePath, mainUrl)
+                    if (!subtitleUrl.isNullOrBlank()) {
+                        runCatching {
+                            subtitleCallback(newSubtitleFile(lang = "Türkçe", url = subtitleUrl) {
+                                headers = siteHeaders + ("Referer" to (mainUrl + "/"))
+                            })
+                        }
+                    }
+                }
+
+                val declaredType = source.optString("type").trim().lowercase(Locale.ROOT)
+                val isHls = declaredType == "hls" ||
+                    (mediaUrl.contains(".m3u8", ignoreCase = true) &&
+                        !Regex("""\.(?:mp4|mkv|webm)(?:[?#]|$)""", RegexOption.IGNORE_CASE)
+                            .containsMatchIn(mediaUrl))
+                val forceType = if (isHls) ExtractorLinkType.M3U8 else null
+                val qualityHint = source.optString("quality")
+                    .takeIf { it.isNotBlank() && it != "null" }
+                    ?: source.optString("label").takeIf { it.isNotBlank() && it != "null" }
+
+                if (emitShortizleMedia(
+                        raw = mediaUrl,
+                        baseUrl = episodePage,
+                        pageReferer = mainUrl + "/",
+                        callback = callback,
+                        forceType = forceType,
+                        sourceLabel = sourceLabel,
+                        qualityHint = qualityHint,
+                        allowUnknownMedia = true
+                    )
+                ) {
+                    emitted = true
+                }
+            }
+        }
+        return emitted
     }
 
     private suspend fun fetchPlayerText(
@@ -1221,22 +1369,31 @@ class Shortizle : NeonMainAPI() {
 
         val seeds = mutableListOf<Pair<String, String>>()
 
-        // The catalogue is Inertia JSON, but the /watch page contains the actual
-        // player iframe and its JavaScript bundles. Request normal HTML first.
-        val html = fetchWatchPageText(mediaPage, referer, 7_000L)
+        // Use the working player's externalSources resolver before generic iframe scanning.
+        val watchPage = fetchWatchPage(mediaPage, referer, 7_000L)
+        val html = watchPage?.text
         if (!html.isNullOrBlank()) {
+            val props = playerPageProps(html)
+            if (props != null && emitExternalSources(
+                    props,
+                    mediaPage,
+                    watchPage.cookies,
+                    subtitleCallback,
+                    callback
+                )
+            ) return true
+
             seeds.add(html to mediaPage)
             mediaUrlsFromText(html, mediaPage).forEach { direct ->
-                if (emitShortizleMedia(direct, mediaPage, mediaPage, callback)) return true
+                if (emitShortizleMedia(direct, mediaPage, mainUrl + "/", callback)) return true
             }
         }
 
-        // Use Inertia only when the ordinary watch page could not be retrieved or
-        // contains no player/API hints. Do not confuse a catalogue JSON response
-        // with a playable URL.
+        // Inertia can also return the same props as a JSON response.
         val htmlHasPlayerHints = html?.let { page ->
             val document = runCatching { Jsoup.parse(page, mediaPage) }.getOrNull()
-            mediaUrlsFromText(page, mediaPage).isNotEmpty() ||
+            playerPageProps(page)?.has("externalSources") == true ||
+                mediaUrlsFromText(page, mediaPage).isNotEmpty() ||
                 playerUrlsFromText(page, mediaPage).isNotEmpty() ||
                 document?.let { neonExtractPlayerCandidates(it, mediaPage).isNotEmpty() } == true ||
                 document?.select("script[src]")?.any { script ->
@@ -1248,16 +1405,26 @@ class Shortizle : NeonMainAPI() {
         if (!htmlHasPlayerHints) {
             val watchPayload = inertiaPageFor(mediaPage, referer)
             if (watchPayload != null) {
+                val props = watchPayload.optJSONObject("props")
+                if (props != null && emitExternalSources(
+                        props,
+                        mediaPage,
+                        watchPage?.cookies.orEmpty(),
+                        subtitleCallback,
+                        callback
+                    )
+                ) return true
+
                 seeds.add(watchPayload.toString() to mediaPage)
                 mediaUrlsFromText(watchPayload.toString(), mediaPage).forEach { direct ->
-                    if (emitShortizleMedia(direct, mediaPage, mediaPage, callback)) return true
+                    if (emitShortizleMedia(direct, mediaPage, mainUrl + "/", callback)) return true
                 }
             }
         }
 
         if (seeds.isEmpty()) return false
 
-        // HTTP + JSON + iframe + JS only; WebView is never opened.
+        // Keep the original no-WebView resolver as a fallback.
         return resolveLocally(
             mediaPage = mediaPage,
             referer = referer,
