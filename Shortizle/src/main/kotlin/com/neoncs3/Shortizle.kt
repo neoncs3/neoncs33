@@ -939,7 +939,10 @@ class Shortizle : NeonMainAPI() {
                 url,
                 headers = siteHeaders + mapOf(
                     "Referer" to referer,
-                    "Accept" to "*/*"
+                    "Accept" to "*/*",
+                    "Sec-Fetch-Dest" to "empty",
+                    "Sec-Fetch-Mode" to "cors",
+                    "Sec-Fetch-Site" to "same-origin"
                 ),
                 referer = referer,
                 timeout = timeoutMs,
@@ -1061,11 +1064,11 @@ class Shortizle : NeonMainAPI() {
         val baseHost = runCatching { URI(mainUrl).host.orEmpty() }.getOrDefault("")
         while (queue.isNotEmpty() &&
             System.currentTimeMillis() < deadline &&
-            fetchedPages < 5 &&
-            fetchedScripts < 2
+            fetchedPages < 5
         ) {
             val candidate = queue.removeFirst()
             if (!visited.add(candidate.url)) continue
+            if (candidate.script && fetchedScripts >= 2) continue
 
             if (emitMedia(candidate.url, mediaPage, candidate.referer)) return true
 

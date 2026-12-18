@@ -190,7 +190,7 @@ for module in modules:
     if neon_integrated:
         checks.update({
             "metadata": r"neonEnrichResponse\s*\(",
-            "video": r"neonResolve(?:LinkCandidates|Links)\s*\(",
+            "video": r"(?:neonResolve(?:LinkCandidates|Links)|resolveLocally)\s*\(",
         })
 
     # Validate every provider separately. This matters for NeonHub because its
