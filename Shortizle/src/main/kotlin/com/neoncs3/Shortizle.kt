@@ -218,7 +218,7 @@ class Shortizle : NeonMainAPI() {
         }.getOrNull()
 
         val html = response?.takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
-            ?: if (useSharedCacheFallback) neonCachedHtml(url, referer, 30_000L) else null
+            ?: (if (useSharedCacheFallback) neonCachedHtml(url, referer, 30_000L) else null)
             ?: return null
 
         // Do not mistake a bot-check page for an empty catalogue.
@@ -772,7 +772,7 @@ class Shortizle : NeonMainAPI() {
         return (raw * 2.0).toString()
     }
 
-    private fun loadFromCatalogItem(
+    private suspend fun loadFromCatalogItem(
         item: JSONObject,
         detailUrl: String
     ): LoadResponse? {
