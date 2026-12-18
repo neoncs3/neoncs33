@@ -1,7 +1,6 @@
 package com.neoncs3
 
 import com.lagradost.cloudstream3.*
-import com.lagradost.cloudstream3.network.WebViewResolver
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -929,105 +928,169 @@ class Shortizle : NeonMainAPI() {
         return results.take(120)
     }
 
-    private suspend fun resolveWithBrowser(
+    private suspend fun fetchPlayerText(
+        url: String,
+        referer: String,
+        timeoutMs: Long
+    ): String? {
+        if (timeoutMs <= 0L) return null
+        return runCatching {
+            app.get(
+                url,
+                headers = siteHeaders + mapOf(
+                    "Referer" to referer,
+                    "Accept" to "*/*"
+                ),
+                referer = referer,
+                timeout = timeoutMs,
+                allowRedirects = true
+            ).takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    /**
+     * Resolve only with ordinary HTTP and local HTML/JSON/JavaScript parsing.
+     * Signed media URLs are emitted immediately and are never cached.
+     * A strict time budget prevents slow player hosts from stalling CloudStream.
+     */
+    private suspend fun resolveLocally(
         mediaPage: String,
         referer: String,
+        seedTexts: List<Pair<String, String>>,
+        subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val apiManifest = Regex(
-            """(?i)^https?://[^/]+/api/v\d+/media/.+/(?:master|index|playlist)\.m3u8(?:\?.*)?$"""
-        )
-        val apiMediaRequest = Regex(
-            """(?i)^https?://[^/]+/api/v\d+/media/[^?#]+(?:\?.*)?$"""
-        )
-        val anyHls = Regex("""(?i)^https?://[^/]+/.+\.m3u8(?:\?.*)?$""")
-        val browserHeaders = siteHeaders.toMutableMap().apply {
-            // Use WebView's own Chrome user agent and cookie store.
-            remove("User-Agent")
+        data class Candidate(val url: String, val referer: String, val script: Boolean)
+
+        val queue = java.util.ArrayDeque<Candidate>()
+        val queued = HashSet<String>()
+        val visited = HashSet<String>()
+        val startedAt = System.currentTimeMillis()
+        val deadline = startedAt + 18_000L
+        var fetchedPages = 0
+        var fetchedScripts = 0
+        var found = false
+
+        fun enqueue(raw: String, base: String, pageReferer: String, script: Boolean = false) {
+            val normalized = neonNormalizeUrl(raw, base)
+                .trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
+            val uri = runCatching { URI(normalized) }.getOrNull() ?: return
+            if (uri.scheme !in setOf("http", "https") || uri.host.isNullOrBlank()) return
+            val path = uri.path.orEmpty().lowercase()
+            if (listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".css", ".woff", ".woff2", ".ttf")
+                    .any(path::endsWith)
+            ) return
+            if (normalized == mediaPage || !queued.add(normalized)) return
+            if (queued.size <= 10) queue.add(Candidate(normalized, pageReferer, script))
         }
 
-        // Open the episode from its series page inside the same WebView. This preserves
-        // the site's session and navigation context before its player requests the HLS API.
-        val safeTarget = org.json.JSONObject.quote(mediaPage)
-        val openEpisodeScript = """
-            (function () {
-                const target = $safeTarget;
-                const trimPath = (value) => {
-                    while (value.length > 1 && value.endsWith("/")) value = value.slice(0, -1);
-                    return value;
-                };
-                const targetPath = trimPath(new URL(target, location.href).pathname);
-                const openEpisode = function () {
-                    const currentPath = trimPath(location.pathname);
-                    if (currentPath === targetPath) return;
-                    const link = Array.from(document.querySelectorAll("a[href]")).find((item) => {
-                        try {
-                            return trimPath(new URL(item.href, location.href).pathname) === targetPath;
-                        } catch (_) {
-                            return false;
-                        }
-                    });
-                    if (link) link.click();
-                    else location.href = target;
-                };
-                window.setTimeout(openEpisode, 350);
-            })();
-        """.trimIndent()
-
-        val browserStart = referer
-            .takeIf { it.startsWith("http", true) && it.contains("/icerik/") }
-            ?: mediaPage
-        val resolver = WebViewResolver(
-            // Observe the API media route as well as the final HLS playlist.
-            interceptUrl = apiMediaRequest,
-            additionalUrls = listOf(anyHls),
-            userAgent = null,
-            useOkhttp = false,
-            script = if (browserStart != mediaPage) openEpisodeScript else null,
-            timeout = 45_000L
-        )
-
-        val captured = runCatching {
-            resolver.resolveUsingWebView(
-                url = browserStart,
-                referer = mainUrl + "/",
-                headers = browserHeaders,
-                method = "GET"
-            ) { false }
-        }.getOrNull() ?: return false
-
-        val requests = (listOfNotNull(captured.first) + captured.second)
-            .distinctBy { it.url.toString() }
-        val request = requests.lastOrNull { apiManifest.matches(it.url.toString()) }
-            ?: requests.lastOrNull { anyHls.matches(it.url.toString()) }
-            ?: return false
-
-        // Keep the fresh signed URL and the headers from the actual browser request.
-        // The opaque media token can expire, so it is never cached or reconstructed.
-        val requestHeaders = linkedMapOf<String, String>()
-        request.headers.names().forEach { header ->
-            request.header(header)?.let { requestHeaders[header] = it }
+        suspend fun emitMedia(raw: String, base: String, pageReferer: String): Boolean {
+            val normalized = neonNormalizeUrl(raw, base)
+                .trimEnd('"', 0x27.toChar(), ')', ']', '}', ',', ';')
+            if (!neonIsMediaUrl(normalized)) return false
+            return neonEmitMedia(
+                url = normalized,
+                sourceName = name,
+                referer = pageReferer,
+                callback = callback
+            )
         }
-        requestHeaders.putIfAbsent(
-            "User-Agent",
-            WebViewResolver.webViewUserAgent ?: playerUserAgent
-        )
-        requestHeaders.putIfAbsent("Origin", mainUrl)
-        requestHeaders["Referer"] = request.header("Referer") ?: mediaPage
-        requestHeaders.putIfAbsent("Accept", "*/*")
 
-        callback(
-            newExtractorLink(
-                source = name,
-                name = "$name • HLS",
-                url = request.url.toString(),
-                type = ExtractorLinkType.M3U8
-            ) {
-                this.referer = requestHeaders["Referer"] ?: mediaPage
-                this.headers = requestHeaders
+        fun inspectText(raw: String, base: String, pageReferer: String) {
+            playerUrlsFromText(raw, base).forEach { candidate ->
+                enqueue(candidate, base, pageReferer)
             }
-        )
-        return true
+            mediaUrlsFromText(raw, base).forEach { candidate ->
+                enqueue(candidate, base, pageReferer)
+            }
+
+            val json = runCatching { JSONObject(raw) }.getOrNull()
+            if (json != null) {
+                playerUrlsFromText(json.toString(), base).forEach { candidate ->
+                    enqueue(candidate, base, pageReferer)
+                }
+            }
+
+            val document = runCatching { Jsoup.parse(raw, base) }.getOrNull() ?: return
+            neonSubtitleUrls(document, base).forEach { (subtitleUrl, label) ->
+                runCatching {
+                    // Subtitle callbacks are cheap and preserve the page's request context.
+                    subtitleCallback(newSubtitleFile(lang = label, url = subtitleUrl) {
+                        headers = siteHeaders + ("Referer" to pageReferer)
+                    })
+                }
+            }
+
+            neonExtractPlayerCandidates(document, base).forEach { candidate ->
+                enqueue(candidate, base, pageReferer)
+            }
+            document.select("script:not([src]), script[type*=json], [data-player], [data-config], [data-state]")
+                .forEach { node ->
+                    val block = node.data().ifBlank { node.html() }
+                    playerUrlsFromText(block, base).forEach { enqueue(it, base, pageReferer) }
+                    mediaUrlsFromText(block, base).forEach { enqueue(it, base, pageReferer) }
+                }
+
+            // Only inspect player-related bundles, never analytics/ads or every site script.
+            document.select("script[src]")
+                .map { neonNormalizeUrl(it.attr("src"), base) }
+                .filter { it.endsWith(".js", true) || ".js?" in it.lowercase() }
+                .filter {
+                    Regex("""(?i)(player|video|stream|embed|media|watch|episode|source|app|bundle|chunk)""")
+                        .containsMatchIn(it)
+                }
+                .filterNot {
+                    it.contains("analytics", true) ||
+                        it.contains("googletagmanager", true) ||
+                        it.contains("doubleclick", true) ||
+                        it.contains("/ads", true)
+                }
+                .distinct()
+                .take(2)
+                .forEach { enqueue(it, base, pageReferer, script = true) }
+        }
+
+        // Extract plain media URLs from all already available payloads before any extra request.
+        for ((raw, base) in seedTexts) {
+            mediaUrlsFromText(raw, base).forEach { candidate ->
+                if (emitMedia(candidate, base, referer)) return true
+            }
+            inspectText(raw, base, referer)
+        }
+
+        val baseHost = runCatching { URI(mainUrl).host.orEmpty() }.getOrDefault("")
+        while (queue.isNotEmpty() &&
+            System.currentTimeMillis() < deadline &&
+            fetchedPages < 5 &&
+            fetchedScripts < 2
+        ) {
+            val candidate = queue.removeFirst()
+            if (!visited.add(candidate.url)) continue
+
+            if (emitMedia(candidate.url, mediaPage, candidate.referer)) return true
+
+            val uri = runCatching { URI(candidate.url) }.getOrNull() ?: continue
+            val path = uri.path.orEmpty().lowercase()
+            val host = uri.host.orEmpty()
+            val isLikelyPlayer = candidate.script ||
+                host != baseHost ||
+                listOf("/api/", "player", "embed", "stream", "video", "media", "watch", "play")
+                    .any(path::contains)
+            if (!isLikelyPlayer) continue
+
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0L) break
+            val timeout = minOf(if (candidate.script) 3_000L else 4_000L, remaining)
+            if (candidate.script) fetchedScripts++ else fetchedPages++
+            val body = fetchPlayerText(candidate.url, candidate.referer, timeout) ?: continue
+
+            mediaUrlsFromText(body, candidate.url).forEach { direct ->
+                if (emitMedia(direct, candidate.url, candidate.referer)) return true
+            }
+            inspectText(body, candidate.url, candidate.referer)
+        }
+
+        return found
     }
 
     override suspend fun loadLinks(
@@ -1042,97 +1105,34 @@ class Shortizle : NeonMainAPI() {
             ?: (mainUrl + "/")
         val mediaPage = absolute(watchUrl, referer) ?: return false
 
-        // First let the shared resolver handle ordinary iframe/video pages and registered extractors.
-        if (neonResolveLinks(
-                mediaPage,
-                sourceName = name,
-                subtitleCallback = subtitleCallback,
-                callback = callback,
-                maxDepth = 5,
-                referer = referer
-            )
-        ) return true
+        val seeds = mutableListOf<Pair<String, String>>()
 
-        // Shortizle can keep its selected episode source in lazy iframe attributes,
-        // embedded JSON, or an external player bundle instead of a direct <video> tag.
-        val html = documentFor(mediaPage, referer)?.html()
-            ?: neonCachedHtml(mediaPage, referer, 45_000L)
-
-        // A 403 or a JavaScript challenge can make ordinary HTTP return no HTML.
-        // Do not exit before the browser-based request sniffer gets a chance.
-        if (html.isNullOrBlank()) {
-            return resolveWithBrowser(mediaPage, referer, callback)
-        }
-
-        val document = Jsoup.parse(html, mediaPage)
-        val candidates = linkedSetOf<String>()
-        candidates.addAll(neonExtractPlayerCandidates(document, mediaPage))
-        candidates.addAll(mediaUrlsFromText(html, mediaPage))
-
-        document.select("script:not([src]), script[type*=json], [data-player], [data-config], [data-state]")
-            .forEach { node ->
-                val block = node.data().ifBlank { node.html() }
-                candidates.addAll(playerUrlsFromText(block, mediaPage))
-                candidates.addAll(mediaUrlsFromText(block, mediaPage))
+        // First request the same lightweight Inertia JSON format used by the catalogue.
+        // Watch/player properties may contain an API endpoint or direct manifest.
+        val watchPayload = inertiaPageFor(mediaPage, referer)
+        if (watchPayload != null) {
+            seeds.add(watchPayload.toString() to mediaPage)
+            mediaUrlsFromText(watchPayload.toString(), mediaPage).forEach { direct ->
+                if (neonEmitMedia(direct, name, mediaPage, callback)) return true
             }
+        }
 
-        val scripts = document.select("script[src]")
-            .map { neonNormalizeUrl(it.attr("src"), mediaPage) }
-            .filter { it.endsWith(".js", true) || ".js?" in it.lowercase() }
-            .filterNot {
-                it.contains("googletagmanager", true) ||
-                    it.contains("google-analytics", true) ||
-                    it.contains("analytics", true) ||
-                    it.contains("ads", true)
+        // If the route is not an Inertia page, use one short HTTP request instead.
+        if (seeds.isEmpty()) {
+            val html = fetchPlayerText(mediaPage, referer, 5_000L)
+            if (!html.isNullOrBlank()) {
+                seeds.add(html to mediaPage)
             }
-            .distinct()
-            .take(12)
-
-        for (scriptUrl in scripts) {
-            val body = runCatching {
-                app.get(
-                    scriptUrl,
-                    headers = siteHeaders + ("Referer" to mediaPage),
-                    referer = mediaPage,
-                    timeout = 6_000L,
-                    allowRedirects = true
-                ).takeIf { it.isSuccessful }?.text
-            }.getOrNull().orEmpty()
-            if (body.isBlank()) continue
-            candidates.addAll(mediaUrlsFromText(body, scriptUrl))
-            candidates.addAll(playerUrlsFromText(body, scriptUrl))
         }
 
-        val baseHost = runCatching { URI(mainUrl).host.orEmpty() }.getOrDefault("")
-        val playerCandidates = candidates.filter { candidate ->
-            val normalized = neonNormalizeUrl(candidate, mediaPage)
-            val uri = runCatching { URI(normalized) }.getOrNull()
-            val host = uri?.host.orEmpty()
-            val path = uri?.path.orEmpty().lowercase()
-            val staticAsset = listOf(
-                ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg",
-                ".css", ".woff", ".woff2", ".ttf"
-            ).any(path::endsWith)
-
-            normalized != mediaPage && !staticAsset &&
-                (neonIsMediaUrl(normalized) ||
-                    (host.isNotBlank() && !host.equals(baseHost, true)) ||
-                    listOf("api", "player", "embed", "video", "stream", "episode",
-                        "watch", "play", "source", "manifest").any(path::contains))
-        }
-
-        val resolved = neonResolveLinkCandidates(
-            playerCandidates.take(24),
-            sourceName = name,
+        // No WebView or browser wait: local HTTP, JSON, iframe and player-JS only.
+        return resolveLocally(
+            mediaPage = mediaPage,
+            referer = referer,
+            seedTexts = seeds,
             subtitleCallback = subtitleCallback,
-            callback = callback,
-            maxDepth = 5,
-            referer = mediaPage
+            callback = callback
         )
-        if (resolved) return true
-
-        // Some providers build the signed HLS API URL only after JavaScript runs.
-        // Let CloudStream's WebView observe the actual network request in that case.
-        return resolveWithBrowser(mediaPage, referer, callback)
     }
 }
+
