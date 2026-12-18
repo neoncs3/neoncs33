@@ -39,7 +39,7 @@ echo ">>> External storage kontrolü:"
 adb shell mkdir -p "${PLUGIN_DIR}" || true
 adb shell ls -ld "/sdcard" "/sdcard/Cloudstream3" "${PLUGIN_DIR}" || true
 
-echo "=== NeonHub, AsyaWatch, DiziCaN, NewTVLive ve CanliRadyoDinle eklentileri indiriliyor ve doğrulanıyor ==="
+echo "=== NeonHub, Shortizle, AsyaWatch, DiziCaN, NewTVLive ve CanliRadyoDinle eklentileri indiriliyor ve doğrulanıyor ==="
 MANIFEST="${RUNNER_TEMP}/neoncs-plugins.json"
 curl -fsSL "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/plugins.json" -o "${MANIFEST}"
 
@@ -53,6 +53,7 @@ with open(sys.argv[1], encoding="utf-8") as f:
 
 expected = {
     "NeonHub": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/NeonHub.cs3",
+    "Shortizle": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/Shortizle.cs3",
     "AsyaWatch": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AsyaWatch.cs3",
     "DiziCaN": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/DiziCaN.cs3",
     "NewTVLive": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/NewTVLive.cs3",
@@ -106,7 +107,7 @@ echo "=== Gerçek CloudStream / ExoPlayer testi ==="
 set +e
 ./gradlew :app:connectedPrereleaseDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.lagradost.cloudstream3.NeonPlaybackSmokeTest \
-  -Pandroid.testInstrumentationRunnerArguments.providers='NeonHub' \
+  -Pandroid.testInstrumentationRunnerArguments.providers='Shortizle' \
   -Pandroid.testInstrumentationRunnerArguments.targets='Shortizle • Aksiyon afiş testi|Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma' \
   --no-daemon --stacktrace 2>&1 | tee "${RUNNER_TEMP}/instrumentation.log"
 TEST_EXIT="${PIPESTATUS[0]}"
