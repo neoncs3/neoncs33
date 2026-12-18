@@ -109,10 +109,10 @@
     },
     {
         "iconUrl": "https://raw.githubusercontent.com/neoncs3/neoncs33/master/1792415151509.jpg?v=18",
-        "fileHash": "sha256-6ae4ecdc958a34d1a850a0c58e5baa593c1db67d415ae18420090e39321d7bba",
+        "fileHash": "sha256-a2e1125cc814867bf423a52b5052c0734e4fbeffa959fe3066efbe39c417a2ec",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 1204474,
+        "fileSize": 1205798,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -127,7 +127,7 @@
             "Torrent",
             "NSFW"
         ],
-        "version": 91,
+        "version": 92,
         "internalName": "NeonHub",
         "description": "NeonHub \u2014 neoncs3 sa\u011flay\u0131c\u0131lar\u0131n\u0131n tek eklentide birle\u015ftirilmi\u015f s\u00fcr\u00fcm\u00fc",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/NeonHub.cs3",
@@ -155,10 +155,10 @@
     },
     {
         "iconUrl": "https://shortizle.com/favicon.ico",
-        "fileHash": "sha256-c6262fe93a63dbd4eb93c7cb3dc9a35a70adb29c5862267876b92547195a231f",
+        "fileHash": "sha256-0c1cf7e150447d50f013e9c8ebd891d3b323bf8d86b05689796bb8d5e6579f1b",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 85161,
+        "fileSize": 86631,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -167,7 +167,7 @@
         "tvTypes": [
             "TvSeries"
         ],
-        "version": 13,
+        "version": 14,
         "internalName": "Shortizle",
         "description": "Shortizle k\u0131sa ve mini dizi sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/Shortizle.cs3",
