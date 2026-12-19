@@ -1,14 +1,14 @@
-# 🟢 DiziBoxizle
+# 🔴 DiziBoxizle
 
 Kodda kayıtlı domain: https://diziboxizle.com
 
 Son HTTP URL: https://diziboxizle.com
 
-HTTP: ✅ 200
+HTTP: ❌ 522
 
 Anti-bot engeli: hayır
 
-Sayfa başlığı: Dizibox İzle - Güncel Yabancı Dizi izle, HD Diziler izle
+Sayfa başlığı: diziboxizle.com | 522: Connection timed out
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
