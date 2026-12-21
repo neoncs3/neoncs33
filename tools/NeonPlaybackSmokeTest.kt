@@ -61,6 +61,7 @@ class NeonPlaybackSmokeTest {
         // HDFilmCehennemi-specific catalogue and type regression checks.
         val hdfilmCollectionOnly: Boolean = false,
         val hdfilmSeriesOnly: Boolean = false,
+        val hdfilmSearchOnly: Boolean = false,
     )
     data class Result(
         val provider: String,
@@ -404,6 +405,13 @@ class NeonPlaybackSmokeTest {
             queries = emptyList(),
             catalogPosterOnly = true,
             apiName = "Shortizle",
+        ),
+        Target(
+            name = "HDFilmCehennemi • Site içi arama testi",
+            queries = emptyList(),
+            pluginInternalName = "HDFilmCehennemi",
+            apiName = "HDFilmCehennemi",
+            hdfilmSearchOnly = true,
         ),
         Target(
             name = "HDFilmCehennemi • Seri Filmler ayrı afiş testi",
@@ -1072,6 +1080,50 @@ class NeonPlaybackSmokeTest {
         )
     }
 
+    private suspend fun testHdfilmSiteSearch(
+        api: MainAPI,
+        target: Target,
+    ): Result {
+        val movieResults = runCatching {
+            api.search("In the Grey").orEmpty()
+        }.getOrElse {
+            return Result(
+                provider = target.name,
+                status = "FAIL",
+                query = "In the Grey",
+                error = "Site içi GET araması hata verdi: " + err(it),
+            )
+        }
+
+        val seriesResults = runCatching {
+            api.search("Dexter Resurrection").orEmpty()
+        }.getOrDefault(emptyList())
+
+        val all = (movieResults + seriesResults).distinctBy { it.url }
+        val withPoster = all.count { !it.posterUrl.isNullOrBlank() }
+        val seriesCount = all.count { it.url.contains("/dizi/", true) }
+        val success = movieResults.isNotEmpty()
+        val error = if (success) null else
+            "In the Grey araması boş döndü. Dexter Resurrection sonucu=" + seriesResults.size
+
+        Log.i(
+            "NEON_PLAYBACK",
+            "HDFilmCehennemi site search movie=" + movieResults.size +
+                " series=" + seriesResults.size +
+                " posters=" + withPoster +
+                " seriesUrls=" + seriesCount,
+        )
+
+        return Result(
+            provider = target.name,
+            status = if (success) "PASS" else "FAIL",
+            query = "In the Grey; Dexter Resurrection",
+            item = all.take(8).joinToString { it.name },
+            links = all.size,
+            error = error,
+        )
+    }
+
     private suspend fun testHdfilmCollectionCards(
         api: MainAPI,
         target: Target,
@@ -1227,6 +1279,9 @@ class NeonPlaybackSmokeTest {
         }
         if (target.catalogPosterOnly) {
             return testShortizleCatalogPosters(api, target)
+        }
+        if (target.hdfilmSearchOnly) {
+            return testHdfilmSiteSearch(api, target)
         }
         if (target.hdfilmCollectionOnly) {
             return testHdfilmCollectionCards(api, target)
