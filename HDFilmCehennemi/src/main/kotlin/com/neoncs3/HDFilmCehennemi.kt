@@ -34,8 +34,9 @@ class HDFilmCehennemi : NeonMainAPI() {
         "$mainUrl/tur/bilim-kurgu-filmleri-izle/" to "Bilim Kurgu",
         "$mainUrl/tur/fantastik-filmleri/" to "Fantastik",
         "$mainUrl/tur/romantik-filmler/" to "Romantik",
-        "$mainUrl/tur/korku-filmleri/" to "Korku"
-        "$mainUrl/tur/gerilim-filmleri/" to "Gerilim"
+        "$mainUrl/tur/korku-filmleri/" to "Korku",
+        "$mainUrl/tur/gerilim-filmleri/" to "Gerilim",
+        "$mainUrl/ulke/kore-filmleri-izle/" to "Kore Yapımı"
     )
 
     private val browserHeaders = mapOf(
