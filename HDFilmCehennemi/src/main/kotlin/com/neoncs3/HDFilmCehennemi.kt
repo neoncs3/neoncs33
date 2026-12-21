@@ -12,6 +12,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URLEncoder
+import java.net.URI
 import java.util.Locale
 
 /**
@@ -61,15 +62,16 @@ class HDFilmCehennemi : NeonMainAPI() {
         }
     }
 
+    // Live HDFilmCehennemi genre pages use /tur/ paths.
     private val rows = listOf(
         "Son Eklenen Filmler" to "home",
-        "Aile" to "categories/aile-filmleri-izleyin-11",
-        "Aksiyon" to "categories/aksiyon-filmleri-izleyin-9",
-        "Animasyon" to "categories/animasyon-filmlerini-izleyin-5",
-        "Belgesel" to "categories/belgesel-filmlerini-izle-2",
-        "Bilim Kurgu" to "categories/bilim-kurgu-filmlerini-izleyin-9",
-        "Dram" to "categories/dram-filmlerini-izle-4",
-        "Gerilim" to "categories/gerilim-filmlerini-izle-5"
+        "Aile" to "tur/aile-filmleri-izleyin-11",
+        "Aksiyon" to "tur/aksiyon-filmleri-izleyin-9",
+        "Animasyon" to "tur/animasyon-filmlerini-izleyin-5",
+        "Belgesel" to "tur/belgesel-filmlerini-izle-2",
+        "Bilim Kurgu" to "tur/bilim-kurgu-filmlerini-izleyin-9",
+        "Dram" to "tur/dram-filmlerini-izle-4",
+        "Gerilim" to "tur/gerilim-filmlerini-izle-5"
     )
     override val mainPage: List<MainPageData>
         get() = rows.map { MainPageData(it.first, it.second, false) }
@@ -176,11 +178,17 @@ class HDFilmCehennemi : NeonMainAPI() {
 
     private fun cards(doc: Document): List<SearchResponse> {
         val base = doc.location().ifBlank { mainUrl }
-        return doc.select("a.poster[href]").mapNotNull { card ->
+        // Category templates do not always assign the "poster" class.
+        // The upstream provider identifies cards through titled anchor elements.
+        return doc.select("a[href][title], a.poster[href], a[href]:has(img)").mapNotNull { card ->
             val url = normalize(card.attr("href"), base)
             val title = cardTitle(card)
             if (url.isBlank() || title.isBlank()) return@mapNotNull null
-            response(title, url, card.selectFirst("img")?.let { image(it, base) })
+
+            val poster = card.selectFirst("img")?.let { image(it, base) }
+                ?: posterCandidate(card.attr("data-poster"), base)
+                ?: posterCandidate(card.attr("data-image"), base)
+            response(title, url, poster)
         }.distinctBy { it.url }
     }
 
@@ -194,12 +202,17 @@ class HDFilmCehennemi : NeonMainAPI() {
         val path = request.data.removePrefix("$mainUrl/").trim('/')
         val endpoint = "$mainUrl/load/page/$page/$path/"
         val raw = text(
-            endpoint, "$mainUrl/", 8_000L,
-            mapOf("X-Requested-With" to "fetch", "Accept" to "application/json")
+            endpoint, "$mainUrl/", 10_000L,
+            mapOf("X-Requested-With" to "fetch", "Accept" to "application/json, text/html, */*")
         )
-        var items = cards(Jsoup.parse(htmlPayload(raw), mainUrl))
-        if (items.isEmpty() && path == "home" && page == 1) {
-            items = document("$mainUrl/", "$mainUrl/", 8_000L)?.let { cards(it) }.orEmpty()
+
+        var items = cards(Jsoup.parse(htmlPayload(raw), endpoint))
+        if (items.isEmpty()) {
+            // Some current genre pages return HTML directly rather than the older JSON wrapper.
+            val fallbackUrl = if (path == "home") "$mainUrl/" else "$mainUrl/$path/"
+            val fallback = document(fallbackUrl, "$mainUrl/", 12_000L)
+                ?: text(fallbackUrl, "$mainUrl/", 12_000L)?.let { Jsoup.parse(it, fallbackUrl) }
+            if (fallback != null) items = cards(fallback)
         }
         return newHomePageResponse(request.name, items, items.isNotEmpty())
     }
@@ -390,13 +403,10 @@ class HDFilmCehennemi : NeonMainAPI() {
     }
 
     private fun sources(doc: Document): List<Source> {
-        val hiddenClasses = hiddenClasses(doc)
         val result = LinkedHashMap<String, Source>()
         doc.select("div.alternative-links[data-lang], div.alternative-links").forEach { group ->
-            if (hidden(group, hiddenClasses)) return@forEach
             val groupLang = group.attr("data-lang").trim()
-            group.select("[data-video]").forEach { button ->
-                if (hidden(button, hiddenClasses)) return@forEach
+            group.select("button.alternative-link[data-video], [data-video]").forEach { button ->
                 val id = button.attr("data-video").trim()
                 if (id.isBlank() || result.containsKey(id)) return@forEach
                 val language = button.attr("data-lang").trim().ifBlank { groupLang }
@@ -405,8 +415,7 @@ class HDFilmCehennemi : NeonMainAPI() {
             }
         }
         if (result.isEmpty()) {
-            doc.select("button[data-video], a[data-video], [data-video]").forEach { button ->
-                if (hidden(button, hiddenClasses)) return@forEach
+            doc.select("button.alternative-link[data-video], button[data-video], a[data-video], [data-video]").forEach { button ->
                 val id = button.attr("data-video").trim()
                 if (id.isBlank() || result.containsKey(id)) return@forEach
                 val language = button.attr("data-lang").trim().ifBlank {
@@ -428,22 +437,60 @@ class HDFilmCehennemi : NeonMainAPI() {
                 normalize(raw, base).takeIf { it.isNotBlank() }
             }.distinct()
 
-    private suspend fun videoIframe(id: String, page: String): String? {
+    private fun playerUrlsFromApi(apiHtml: String, apiUrl: String): List<String> {
+        val result = LinkedHashSet<String>()
+        val cleaned = apiHtml.replace("\\/", "/").replace("\\u002F", "/")
+            .replace("\\u003A", ":").replace("&amp;", "&")
+        val doc = Jsoup.parse(cleaned, apiUrl)
+
+        doc.select("iframe[data-src], iframe[src], iframe[data-url]").forEach { frame ->
+            val raw = frame.attr("data-src").ifBlank { frame.attr("data-url") }.ifBlank { frame.attr("src") }
+            normalize(raw, apiUrl).takeIf { it.isNotBlank() }?.let(result::add)
+        }
+        listOf("data-src", "data-player", "data-embed", "data-url", "data-vsrc").forEach { attr ->
+            doc.select("[$attr]").forEach { node ->
+                normalize(node.attr(attr), apiUrl).takeIf { it.isNotBlank() }?.let(result::add)
+            }
+        }
+
+        // The /video/{id}/ API commonly returns rapidrame_id instead of an iframe.
+        Regex("""rapidrame_id\\s*=\\s*["']?([^&"'\\s}]+)""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned).forEach { match ->
+                val id = match.groupValues[1].trim()
+                if (id.isNotBlank()) {
+                    result.add("$mainUrl/rplayer/$id/")
+                    result.add("$mainUrl/playerr/$id")
+                }
+            }
+        Regex("""/(?:rplayer|playerr)/([^/?#"'\\s]+)""", RegexOption.IGNORE_CASE)
+            .findAll(cleaned).forEach { match ->
+                val id = match.groupValues[1]
+                result.add("$mainUrl/rplayer/$id/")
+                result.add("$mainUrl/playerr/$id")
+            }
+
+        return result.map { normalize(it, apiUrl) }.filter { it.isNotBlank() }.distinct()
+    }
+
+    private suspend fun videoIframe(id: String, page: String): List<String> {
         val value = id.trim()
-        if (value.isBlank()) return null
+        if (value.isBlank()) return emptyList()
         if (value.startsWith("http://", true) || value.startsWith("https://", true) || value.startsWith("//")) {
-            return normalize(value, page)
+            return listOf(normalize(value, page))
         }
         val endpoint = "$mainUrl/video/$value/"
         val body = text(
-            endpoint, page, 8_000L,
-            mapOf("X-Requested-With" to "fetch", "Accept" to "application/json", "Content-Type" to "application/json")
-        ) ?: return null
-        val html = htmlPayload(body).replace("\\/", "/").replace("\\\"", "\"")
-        iframes(Jsoup.parse(html, endpoint), endpoint).firstOrNull()?.let { return it }
-        val frame = Regex("""(?is)<iframe[^>]*(?:data-src|src)\s*=\s*["']([^"']+)["']""")
-            .find(html)?.groupValues?.getOrNull(1)
-        return frame?.let { normalize(it, endpoint) } ?: extractMedia(body, endpoint).firstOrNull()
+            endpoint, page, 10_000L,
+            mapOf("X-Requested-With" to "fetch", "Accept" to "*/*", "Content-Type" to "application/json")
+        ) ?: return emptyList()
+
+        val html = htmlPayload(body).replace("\\/", "/").replace("\\u002F", "/")
+            .replace("\\u003A", ":")
+        val candidates = LinkedHashSet<String>()
+        playerUrlsFromApi(html, endpoint).forEach(candidates::add)
+        extractMedia(html, endpoint).forEach(candidates::add)
+        decodedUrls(html).forEach { normalize(it, endpoint).takeIf { u -> u.isNotBlank() }?.let(candidates::add) }
+        return candidates.toList()
     }
 
     private fun isMedia(url: String): Boolean {
@@ -641,7 +688,12 @@ class HDFilmCehennemi : NeonMainAPI() {
         ) {
             this.referer = referer
             this.quality = quality
-            this.headers = this@HDFilmCehennemi.headers + mapOf("Referer" to referer, "Accept" to "*/*")
+            val origin = runCatching {
+                val uri = URI(referer)
+                "${uri.scheme}://${uri.host}${if (uri.port > 0) ":${uri.port}" else ""}"
+            }.getOrNull()
+            this.headers = this@HDFilmCehennemi.headers + mapOf("Referer" to referer, "Accept" to "*/*") +
+                (origin?.let { mapOf("Origin" to it) } ?: emptyMap())
         })
         return true
     }
@@ -698,29 +750,35 @@ class HDFilmCehennemi : NeonMainAPI() {
         for (rawPage in pageUrls) {
             val page = normalize(rawPage)
             val doc = document(page, "$mainUrl/", 12_000L) ?: continue
-            val embeds = ArrayList<Triple<String, String, String>>()
 
-            sources(doc).take(6).forEach { source ->
-                val iframe = videoIframe(source.id, page) ?: return@forEach
-                if (isMedia(iframe)) {
-                    if (emit(iframe, page, name + " • " + source.label, callback)) found = true
-                } else {
-                    embeds.add(Triple(iframe, mainUrl + "/video/" + source.id + "/", source.label))
+            // Resolve each alternative through /video/{id}/, then rplayer/playerr.
+            for (source in sources(doc).take(8)) {
+                val candidates = videoIframe(source.id, page)
+                for (candidate in candidates) {
+                    if (isMedia(candidate)) {
+                        if (emit(candidate, page, "$name • ${source.label}", callback)) found = true
+                    } else if (resolveEmbed(candidate, page, source.label, subtitleCallback, callback)) {
+                        found = true
+                    }
+                }
+                if (found) break
+            }
+
+            // Direct embeds are retained as a fallback for pages without alternative-link blocks.
+            if (!found) {
+                iframes(doc, page).forEachIndexed { index, iframe ->
+                    if (resolveEmbed(
+                        iframe, page, if (index == 0) "Ana Kaynak" else "Alternatif $index",
+                        subtitleCallback, callback
+                    )) found = true
                 }
             }
-
-            iframes(doc, page).forEachIndexed { index, iframe ->
-                embeds.add(Triple(iframe, page, if (index == 0) "Ana Kaynak" else "Alternatif $index"))
-            }
-
-            embeds.distinctBy { it.first }.take(8).forEach { item ->
-                if (resolveEmbed(item.first, item.second, item.third, subtitleCallback, callback)) found = true
-            }
+            if (found) break
         }
 
         if (!found) {
             throw ErrorLoadingException(
-                "$name: oynatılabilir video bağlantısı bulunamadı. Site veya oynatıcı biçimi değişmiş olabilir."
+                "$name: oynatılabilir video bağlantısı bulunamadı. Video API veya oynatıcı adresi değişmiş olabilir."
             )
         }
         return true
