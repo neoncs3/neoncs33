@@ -1,0 +1,698 @@
+package com.neoncs3
+
+import android.util.Base64
+import com.lagradost.cloudstream3.*
+import com.lagradost.cloudstream3.utils.*
+import org.json.JSONArray
+import org.json.JSONObject
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import java.net.URLEncoder
+import java.util.Locale
+
+/**
+ * HDFilmCehennemi poster and playback provider.
+ * No Settings page, BaseSettings or WebView.
+ */
+class HDFilmCehennemi : NeonMainAPI() {
+    override var mainUrl = "https://www.hdfilmcehennemi.is"
+    override var name = "HDFilmCehennemi"
+    override var lang = "tr"
+    override val hasMainPage = true
+    override val hasQuickSearch = false
+    override val usesWebView = false
+    override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
+
+    private val ua =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+
+    private val headers: Map<String, String>
+        get() = neonHeaders + mapOf(
+            "User-Agent" to ua,
+            "Accept" to "text/html,application/xhtml+xml,application/json,*/*",
+            "Accept-Language" to "tr-TR,tr;q=0.9,en;q=0.8",
+            "Referer" to "$mainUrl/"
+        )
+
+    private val posterHeaders: Map<String, String>
+        get() = headers + ("Accept" to "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+
+    private val rows = listOf(
+        "Son Eklenen Filmler" to "home",
+        "Aile" to "genres/aile-filmleri-izleyin-11",
+        "Aksiyon" to "genres/aksiyon-filmleri-izleyin-9",
+        "Animasyon" to "genres/animasyon-filmlerini-izleyin-5",
+        "Belgesel" to "genres/belgesel-filmlerini-izle-2",
+        "Bilim Kurgu" to "genres/bilim-kurgu-filmlerini-izleyin-9",
+        "Dram" to "genres/dram-filmlerini-izle-4",
+        "Gerilim" to "genres/gerilim-filmlerini-izle-5"
+    )
+    override val mainPage: List<MainPageData>
+        get() = rows.map { MainPageData(it.first, it.second, false) }
+
+    private data class Source(val id: String, val label: String)
+    private data class EpisodeInfo(val urls: List<String>, val title: String, val season: Int?, val episode: Int?)
+    private data class DecodeStep(val op: String, val a: Int = 0, val b: Int = 0)
+    private data class Decoder(val parts: List<String>, val steps: List<DecodeStep>)
+
+    private fun normalize(raw: String?, base: String = mainUrl): String {
+        var url = neonNormalizeUrl(raw, base)
+        if (url.isBlank()) return ""
+        val siteHost = Regex("""(?i)^https?://(?:www\.)?hdfilmcehennemi\.(?!mobi\b)[a-z0-9-]+(?=/|$)""")
+        if (siteHost.containsMatchIn(url)) url = siteHost.replaceFirst(url, mainUrl.trimEnd('/'))
+        return url
+    }
+
+    private suspend fun text(
+        url: String,
+        referer: String = "$mainUrl/",
+        timeout: Long = 10_000L,
+        extra: Map<String, String> = emptyMap()
+    ): String? = runCatching {
+        app.get(
+            normalize(url, referer),
+            headers = headers + mapOf("Referer" to referer) + extra,
+            referer = referer,
+            timeout = timeout,
+            allowRedirects = true
+        ).takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
+    private fun valid(document: Document): Boolean {
+        val title = document.title()
+        val html = document.outerHtml()
+        if (
+            title.contains("Just a moment", true) ||
+            title.contains("Attention Required", true) ||
+            title.contains("Checking your browser", true) ||
+            html.contains("_cf_chl_opt") || html.contains("challenges.cloudflare.com")
+        ) return false
+        return document.selectFirst("h1") != null ||
+            document.select("a.poster[href], iframe[src], [data-video]").isNotEmpty()
+    }
+
+    private suspend fun document(url: String, referer: String = "$mainUrl/", timeout: Long = 10_000L): Document? {
+        val html = text(url, referer, timeout) ?: return null
+        return Jsoup.parse(html, url).takeIf { valid(it) }
+    }
+
+    private fun posterCandidate(raw: String?, base: String): String? {
+        val value = raw.orEmpty().trim().replace("\\/", "/").replace("&amp;", "&")
+        if (
+            value.isBlank() || value.startsWith("data:", true) ||
+            value.startsWith("blob:", true) || value.startsWith("javascript:", true) ||
+            value.contains("placeholder", true) || value.contains("transparent", true) ||
+            value.contains("pixel.", true) || value.contains("/blank", true) || value.contains("spacer", true)
+        ) return null
+        return normalize(value, base).takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    }
+
+    private fun image(image: Element, base: String): String? {
+        val values = listOf(
+            image.attr("data-src"), image.attr("data-lazy-src"), image.attr("data-original"),
+            image.attr("data-original-src"), image.attr("data-lazy"), image.attr("data-image"),
+            image.attr("data-poster"), image.attr("src"),
+            image.attr("data-srcset").substringBefore(",").substringBefore(" ").trim(),
+            image.attr("srcset").substringBefore(",").substringBefore(" ").trim()
+        )
+        return values.firstNotNullOfOrNull { posterCandidate(it, base) }
+    }
+
+    private fun detailPoster(doc: Document, base: String): String? {
+        doc.select("aside.post-info-poster img").lastOrNull()?.let { image(it, base) }?.let { return it }
+        doc.selectFirst("div.poster img, div.poster-wrapper img, figure.poster img, figure img")
+            ?.let { image(it, base) }?.let { return it }
+        doc.selectFirst("meta[property=og:image]")?.attr("content")
+            ?.let { posterCandidate(it, base) }?.let { return it }
+        doc.selectFirst("meta[name=twitter:image]")?.attr("content")
+            ?.let { posterCandidate(it, base) }?.let { return it }
+        return doc.selectFirst("img.lazyload")?.let { image(it, base) } ?: neonPoster(doc, base)
+    }
+
+    private fun cardTitle(card: Element): String =
+        card.attr("title").removeSuffix(" izle").trim()
+            .ifBlank { card.selectFirst("img")?.attr("alt")?.removeSuffix(" izle")?.trim().orEmpty() }
+            .ifBlank { card.selectFirst("h2, h3, .title")?.text()?.trim().orEmpty() }
+
+    private fun response(title: String, url: String, poster: String?): SearchResponse {
+        val isSeries = url.contains("/dizi/", true) || url.contains("/series/", true) || url.contains("/tv/", true)
+        return if (isSeries) {
+            newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
+                posterUrl = poster
+                posterHeaders = this@HDFilmCehennemi.posterHeaders
+            }
+        } else {
+            newMovieSearchResponse(title, url, TvType.Movie) {
+                posterUrl = poster
+                posterHeaders = this@HDFilmCehennemi.posterHeaders
+            }
+        }
+    }
+
+    private fun cards(doc: Document): List<SearchResponse> {
+        val base = doc.location().ifBlank { mainUrl }
+        return doc.select("a.poster[href]").mapNotNull { card ->
+            val url = normalize(card.attr("href"), base)
+            val title = cardTitle(card)
+            if (url.isBlank() || title.isBlank()) return@mapNotNull null
+            response(title, url, card.selectFirst("img")?.let { image(it, base) })
+        }.distinctBy { it.url }
+    }
+
+    private fun htmlPayload(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        val html = runCatching { JSONObject(raw).optString("html") }.getOrNull()
+        return html?.takeIf { it.isNotBlank() && it != "null" } ?: raw
+    }
+
+    override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
+        val path = request.data.removePrefix("$mainUrl/").trim('/')
+        val endpoint = "$mainUrl/load/page/$page/$path/"
+        val raw = text(
+            endpoint, "$mainUrl/", 8_000L,
+            mapOf("X-Requested-With" to "fetch", "Accept" to "application/json")
+        )
+        var items = cards(Jsoup.parse(htmlPayload(raw), mainUrl))
+        if (items.isEmpty() && path == "home" && page == 1) {
+            items = document("$mainUrl/", "$mainUrl/", 8_000L)?.let { cards(it) }.orEmpty()
+        }
+        return newHomePageResponse(request.name, items, items.isNotEmpty())
+    }
+
+    private fun fold(value: String): String = value.lowercase(Locale.ROOT)
+        .replace('ü', 'u').replace('ö', 'o').replace('ç', 'c')
+        .replace('ş', 's').replace('ğ', 'g').replace('ı', 'i')
+        .replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    override suspend fun search(query: String): List<SearchResponse> {
+        val term = query.trim()
+        if (term.isBlank()) return emptyList()
+        val result = text(
+            "$mainUrl/search/?q=" + URLEncoder.encode(term, "UTF-8"),
+            "$mainUrl/", 8_000L,
+            mapOf("X-Requested-With" to "fetch", "Accept" to "application/json")
+        )
+        if (!result.isNullOrBlank()) {
+            val rows = runCatching { JSONObject(result).optJSONArray("results") }.getOrNull()
+            if (rows != null) {
+                val found = ArrayList<SearchResponse>()
+                for (i in 0 until rows.length()) {
+                    val fragment = Jsoup.parseBodyFragment(rows.optString(i), mainUrl)
+                    val anchor = fragment.selectFirst("a.search-result[href]") ?: continue
+                    val url = normalize(anchor.attr("href"))
+                    val title = fragment.selectFirst(".search-result-content .title, h4.title")
+                        ?.text()?.trim()?.takeIf { it.isNotBlank() } ?: cardTitle(anchor)
+                    if (url.isBlank() || title.isBlank()) continue
+                    val img = fragment.selectFirst("img")
+                    val poster = img?.let { image(it, mainUrl) }
+                        ?: img?.attr("src")?.replace("/thumb/", "/list/")?.let { posterCandidate(it, mainUrl) }
+                    val isSeries = fragment.select(".meta span, span.type").any { it.text().trim().equals("Dizi", true) }
+                    found.add(if (isSeries) {
+                        newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
+                            posterUrl = poster
+                            posterHeaders = this@HDFilmCehennemi.posterHeaders
+                        }
+                    } else {
+                        newMovieSearchResponse(title, url, TvType.Movie) {
+                            posterUrl = poster
+                            posterHeaders = this@HDFilmCehennemi.posterHeaders
+                        }
+                    })
+                }
+                if (found.isNotEmpty()) return found.distinctBy { it.url }
+            }
+        }
+        val home = text(
+            "$mainUrl/load/page/1/home/", "$mainUrl/", 7_000L,
+            mapOf("X-Requested-With" to "fetch", "Accept" to "application/json")
+        ) ?: return emptyList()
+        val key = fold(term)
+        return cards(Jsoup.parse(htmlPayload(home), mainUrl)).filter {
+            fold(it.name).contains(key) || fold(it.url).contains(key)
+        }
+    }
+
+    private fun episodes(doc: Document, base: String): List<EpisodeInfo> {
+        val grouped = LinkedHashMap<Pair<Int, Int>, MutableList<Pair<String, String>>>()
+        val extra = ArrayList<EpisodeInfo>()
+        val seen = HashSet<String>()
+        doc.select("div.seasons-tab-content a[href], a[href*='/sezon-'][href*='/bolum-']").forEach { a ->
+            val url = normalize(a.attr("href"), base)
+            if (url.isBlank() || !seen.add(url)) return@forEach
+            val label = a.selectFirst("h4")?.text()?.trim()?.takeIf { it.isNotBlank() } ?: a.text().trim()
+            val season = Regex("""(?i)/sezon-(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("""(?i)(\d+)-sezon""").find(url)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("""(?i)(\d+)\.\s*Sezon""").find(label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val episode = Regex("""(?i)/bolum-(\d+)""").find(url)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("""(?i)(\d+)-bolum""").find(url)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: Regex("""(?i)(\d+)\.\s*B[öo]l[üu]m""").find(label)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (episode == null && !url.contains("/bolum-", true)) return@forEach
+            val seasonNumber = season ?: if (episode != null) 1 else null
+            if (seasonNumber != null && episode != null) {
+                grouped.getOrPut(seasonNumber to episode) { ArrayList() }.add(url to label)
+            } else {
+                extra.add(EpisodeInfo(listOf(url), label.ifBlank { "Bölüm" }, seasonNumber, episode))
+            }
+        }
+        val combined = grouped.map { (key, values) ->
+            EpisodeInfo(values.map { it.first }.distinct(), values.first().second, key.first, key.second)
+        }
+        return (combined + extra).sortedWith(compareBy({ it.season ?: 0 }, { it.episode ?: 0 }))
+    }
+
+    override suspend fun load(url: String): LoadResponse? {
+        val page = normalize(url)
+        val doc = document(page, "$mainUrl/", 12_000L)
+            ?: throw ErrorLoadingException("$name içerik sayfası yüklenemedi.")
+        val h1 = doc.selectFirst("h1") ?: throw ErrorLoadingException("$name başlığı bulunamadı.")
+        val title = h1.ownText().trim().removeSuffix(" izle").trim()
+            .ifBlank { h1.text().trim().removeSuffix(" izle").trim() }.ifBlank { doc.title() }
+        val poster = detailPoster(doc, page)
+        val backdrop = doc.selectFirst("img[src*='/images/list/cover/'], img[data-src*='/images/list/cover/']")
+            ?.let { image(it, page) }
+        val plot = neonPlot(doc)
+        val tags = doc.select("a[href*='/kategori/'], a[href*='/category/']")
+            .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
+        val year = h1.selectFirst("small")?.text()?.trim('(', ')')?.trim()?.toIntOrNull()
+            ?: Regex("""\((\d{4})\)""").find(h1.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: neonExtractYear(doc.text())
+        val score = doc.selectFirst("span.imdb, div.rating, [class*=imdb]")
+            ?.text()?.trim()?.takeIf { it.isNotBlank() }?.let { Score.from10(it) }
+        val duration = doc.selectFirst("span.sure, div.duration")?.text()?.filter { it.isDigit() }?.toIntOrNull()
+        val episodeData = episodes(doc, page)
+
+        if (episodeData.isEmpty()) {
+            return newMovieLoadResponse(title, page, TvType.Movie, page) {
+                posterUrl = poster
+                backgroundPosterUrl = backdrop
+                posterHeaders = this@HDFilmCehennemi.posterHeaders
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+                this.score = score
+                this.duration = duration
+            }
+        }
+        val episodeList = episodeData.map { item ->
+            newEpisode(item.urls.joinToString(";;")) {
+                name = item.title
+                season = item.season
+                episode = item.episode
+                posterUrl = poster
+            }
+        }
+        return newTvSeriesLoadResponse(title, page, TvType.TvSeries, episodeList) {
+            posterUrl = poster
+            backgroundPosterUrl = backdrop
+            posterHeaders = this@HDFilmCehennemi.posterHeaders
+            this.plot = plot
+            this.year = year
+            this.tags = tags
+            this.score = score
+        }
+    }
+
+    private val hiddenCss = Regex(
+        """(?i)display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*[;!}]|$)|left\s*:\s*-\d{3,}"""
+    )
+
+    private fun hiddenClasses(doc: Document): Set<String> {
+        val result = HashSet<String>()
+        val rule = Regex("""\.([A-Za-z0-9_-]+)\s*\{([^}]+)\}""")
+        doc.select("style").forEach { style ->
+            rule.findAll(style.data()).forEach {
+                if (hiddenCss.containsMatchIn(it.groupValues[2])) result.add(it.groupValues[1])
+            }
+        }
+        return result
+    }
+
+    private fun hidden(element: Element, classes: Set<String>): Boolean =
+        element.hasAttr("inert") || element.hasAttr("hidden") ||
+            element.attr("aria-hidden").equals("true", true) ||
+            element.attr("tabindex").trim() == "-1" ||
+            element.classNames().any { it in classes } ||
+            hiddenCss.containsMatchIn(element.attr("style"))
+
+    private fun sourceLabel(langRaw: String, textRaw: String): String {
+        val language = langRaw.trim().lowercase(Locale.ROOT)
+        val text = textRaw.replace("(HDrip Xbet)", "", true).replace(Regex("""\s+"""), " ").trim()
+        val folded = fold("$language $text")
+        val dubbed = folded.contains("dublaj") || language == "tr"
+        val subbed = folded.contains("altyazi") || folded.contains("sub") || language == "en"
+        val languageName = when {
+            dubbed && subbed -> "Dublaj & Altyazılı"
+            dubbed -> "Türkçe Dublaj"
+            subbed -> "Türkçe Altyazılı"
+            else -> ""
+        }
+        val player = text.replace(
+            Regex("""(?i)\b(?:türkçe|turkce)?\s*(?:dublaj|altyazılı|altyazili|altyazı|altyazi)\b"""), " "
+        ).replace(Regex("""[•|/–—-]+"""), " ").replace(Regex("""\s+"""), " ").trim()
+        return when {
+            languageName.isNotBlank() && player.isNotBlank() -> "$languageName ($player)"
+            languageName.isNotBlank() -> languageName
+            player.isNotBlank() -> player
+            else -> "Otomatik"
+        }
+    }
+
+    private fun sources(doc: Document): List<Source> {
+        val hiddenClasses = hiddenClasses(doc)
+        val result = LinkedHashMap<String, Source>()
+        doc.select("div.alternative-links[data-lang], div.alternative-links").forEach { group ->
+            if (hidden(group, hiddenClasses)) return@forEach
+            val groupLang = group.attr("data-lang").trim()
+            group.select("[data-video]").forEach { button ->
+                if (hidden(button, hiddenClasses)) return@forEach
+                val id = button.attr("data-video").trim()
+                if (id.isBlank() || result.containsKey(id)) return@forEach
+                val language = button.attr("data-lang").trim().ifBlank { groupLang }
+                val label = button.text().trim().ifBlank { button.attr("title").trim() }
+                result[id] = Source(id, sourceLabel(language, label))
+            }
+        }
+        if (result.isEmpty()) {
+            doc.select("button[data-video], a[data-video], [data-video]").forEach { button ->
+                if (hidden(button, hiddenClasses)) return@forEach
+                val id = button.attr("data-video").trim()
+                if (id.isBlank() || result.containsKey(id)) return@forEach
+                val language = button.attr("data-lang").trim().ifBlank {
+                    button.parents().firstOrNull { it.hasAttr("data-lang") }?.attr("data-lang").orEmpty()
+                }
+                val label = button.text().trim().ifBlank { button.attr("title").trim() }
+                result[id] = Source(id, sourceLabel(language, label))
+            }
+        }
+        return result.values.toList()
+    }
+
+    private fun iframes(doc: Document, base: String): List<String> =
+        doc.select("iframe[src], iframe[data-src], iframe[data-url], iframe[data-vsrc], iframe[data-video-src]")
+            .mapNotNull { frame ->
+                val raw = frame.attr("data-src").ifBlank { frame.attr("data-vsrc") }
+                    .ifBlank { frame.attr("data-video-src") }.ifBlank { frame.attr("data-url") }
+                    .ifBlank { frame.attr("src") }
+                normalize(raw, base).takeIf { it.isNotBlank() }
+            }.distinct()
+
+    private suspend fun videoIframe(id: String, page: String): String? {
+        val value = id.trim()
+        if (value.isBlank()) return null
+        if (value.startsWith("http://", true) || value.startsWith("https://", true) || value.startsWith("//")) {
+            return normalize(value, page)
+        }
+        val endpoint = "$mainUrl/video/$value/"
+        val body = text(
+            endpoint, page, 8_000L,
+            mapOf("X-Requested-With" to "fetch", "Accept" to "application/json", "Content-Type" to "application/json")
+        ) ?: return null
+        val html = htmlPayload(body).replace("\\/", "/").replace("\\\"", "\"")
+        iframes(Jsoup.parse(html, endpoint), endpoint).firstOrNull()?.let { return it }
+        val frame = Regex("""(?is)<iframe[^>]*(?:data-src|src)\s*=\s*["']([^"']+)["']""")
+            .find(html)?.groupValues?.getOrNull(1)
+        return frame?.let { normalize(it, endpoint) } ?: extractMedia(body, endpoint).firstOrNull()
+    }
+
+    private fun isMedia(url: String): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        return (lower.startsWith("https://") || lower.startsWith("http://")) &&
+            listOf(".m3u8", ".mpd", ".mp4", ".m4v", ".webm", "/hls/", "/txt/master.txt")
+                .any { lower.contains(it) }
+    }
+
+    private fun extractMedia(raw: String, base: String): List<String> {
+        val clean = raw.replace("\\/", "/").replace("\\u002F", "/")
+            .replace("\\u003A", ":").replace("\\u0026", "&")
+            .replace("&#x2F;", "/").replace("&amp;", "&").replace("\\\"", "\"")
+        val result = LinkedHashSet<String>()
+        val absolute = Regex(
+            """(?i)(?:https?:)?//[^"'<>\s]+?(?:\.m3u8|\.mpd|\.mp4|\.m4v|\.webm|/hls/[^"'<>\s]+|/txt/master\.txt)(?:\?[^"'<>\s]*)?"""
+        )
+        absolute.findAll(clean).forEach {
+            val url = normalize(it.value.trimEnd('"', '\'', ')', ']', '}', ',', ';'), base)
+            if (isMedia(url)) result.add(url)
+        }
+        val relative = Regex(
+            """(?i)(?:^|[\s"'=(])((?:/|\.{1,2}/)[^"'<>\s]+?\.(?:m3u8|mpd|mp4|m4v|webm)(?:\?[^"'<>\s]*)?)"""
+        )
+        relative.findAll(clean).forEach {
+            val url = normalize(it.groupValues[1], base)
+            if (isMedia(url)) result.add(url)
+        }
+        return result.toList()
+    }
+
+    private fun base64(value: String): String? = runCatching {
+        String(Base64.decode(value.filterNot { it.isWhitespace() }, Base64.DEFAULT), Charsets.ISO_8859_1)
+    }.getOrNull()
+
+    private fun rot13(value: String): String = value.map { c ->
+        when (c) {
+            in 'a'..'z' -> (((c.code - 97 + 13) % 26) + 97).toChar()
+            in 'A'..'Z' -> (((c.code - 65 + 13) % 26) + 65).toChar()
+            else -> c
+        }
+    }.joinToString("")
+
+    private fun unmix(value: String): String = buildString(value.length) {
+        value.forEachIndexed { i, c -> append(((c.code - (399756995L % (i + 5)) + 256) % 256).toChar()) }
+    }
+
+    private fun parseDecoders(html: String): List<Decoder> {
+        val source = html.replace("\\/", "/").replace("\\u002F", "/").replace("\\\"", "\"")
+        val fn = Regex("""function\s+(dc_[A-Za-z0-9_$]+)\s*\(\s*[\w$]+\s*\)\s*\{([\s\S]*?)\n\}""")
+        val output = ArrayList<Decoder>()
+        fn.findAll(source).forEach { match ->
+            val name = match.groupValues[1]
+            val body = match.groupValues[2]
+            val call = Regex(Regex.escape(name) + """\s*\(\s*\[([^\]]+)\]\s*\)""").find(source)
+                ?: return@forEach
+            val parts = Regex("\"((?:\\\\.|[^\"\\\\])*)\"").findAll(call.groupValues[1])
+                .map { it.groupValues[1].replace("\\/", "/").replace("\\\"", "\"") }.toList()
+            if (parts.isEmpty()) return@forEach
+
+            val ops = ArrayList<Pair<Int, DecodeStep>>()
+            Regex("""\batob\s*\(\s*result\s*\)""").findAll(body).forEach {
+                ops.add(it.range.first to DecodeStep("base64"))
+            }
+            Regex("""result\s*\.\s*split\s*\(\s*['"]{2}\s*\)\s*\.\s*reverse\s*\(\s*\)\s*\.\s*join\s*\(\s*['"]{2}\s*\)""")
+                .findAll(body).forEach { ops.add(it.range.first to DecodeStep("reverse")) }
+            Regex("""\(\s*o\s*-\s*base\s*\+\s*(\d+)\s*\)\s*%\s*26""").findAll(body).forEach {
+                ops.add(it.range.first to DecodeStep("rot", it.groupValues[1].toInt()))
+            }
+            Regex("""charCode\s*-\s*\(\s*(\d+)\s*%\s*\(\s*i\s*\+\s*(\d+)\s*\)\s*\)""").findAll(body).forEach {
+                ops.add(it.range.first to DecodeStep("unmix", it.groupValues[1].toInt(), it.groupValues[2].toInt()))
+            }
+            Regex("""(?is)(?:var|let|const)\s+acc\s*=\s*(\d+)[\s\S]{0,500}?acc\s*=\s*\(\s*acc\s*\+\s*(\d+)\s*\)\s*%\s*256""")
+                .findAll(body).forEach {
+                    ops.add(it.range.first to DecodeStep("xor", it.groupValues[1].toInt(), it.groupValues[2].toInt()))
+                }
+            val ordered = ops.sortedBy { it.first }.map { it.second }
+            if (ordered.isNotEmpty()) output.add(Decoder(parts, ordered))
+        }
+        return output
+    }
+
+    private fun applyDecoder(decoder: Decoder): String? {
+        var data = decoder.parts.joinToString("")
+        decoder.steps.forEach { step ->
+            data = when (step.op) {
+                "base64" -> base64(data) ?: return null
+                "reverse" -> data.reversed()
+                "rot" -> data.map { c ->
+                    if (c in 'a'..'z') (((c.code - 97 + step.a) % 26 + 26) % 26 + 97).toChar()
+                    else if (c in 'A'..'Z') (((c.code - 65 + step.a) % 26 + 26) % 26 + 65).toChar()
+                    else c
+                }.joinToString("")
+                "unmix" -> buildString(data.length) {
+                    data.forEachIndexed { i, c ->
+                        val div = (i + step.b).coerceAtLeast(1)
+                        append((((c.code - (step.a % div)) % 256 + 256) % 256).toChar())
+                    }
+                }
+                "xor" -> {
+                    var accumulator = step.a
+                    buildString(data.length) {
+                        data.forEach { c ->
+                            val byte = c.code and 255
+                            accumulator = (accumulator + step.b) % 256
+                            append((byte xor accumulator).toChar())
+                            accumulator = (accumulator + byte) % 256
+                        }
+                    }
+                }
+                else -> data
+            }
+        }
+        return data
+    }
+
+    private fun decodedUrls(html: String): List<String> {
+        val result = LinkedHashSet<String>()
+        parseDecoders(html).forEach { decoder ->
+            val decoded = applyDecoder(decoder)?.trim().orEmpty()
+            if (isMedia(decoded)) result.add(decoded)
+        }
+
+        // Older pages use three fixed ROT13/base64/reverse variants.
+        val call = Regex("""dc_[A-Za-z0-9_$]+\s*\(\s*\[([^\]]+)\]\s*\)""")
+        call.findAll(html).forEach { match ->
+            val parts = Regex("\"((?:\\\\.|[^\"\\\\])*)\"").findAll(match.groupValues[1])
+                .map { it.groupValues[1].replace("\\/", "/") }.toList()
+            if (parts.isEmpty()) return@forEach
+            val joined = parts.joinToString("")
+            val reverse = joined.reversed()
+            listOfNotNull(
+                base64(joined)?.let { unmix(rot13(it.reversed())) },
+                base64(rot13(reverse))?.let(::unmix),
+                base64(reverse)?.let { unmix(rot13(it)) }
+            ).filter { isMedia(it.trim()) }.forEach { result.add(it.trim()) }
+        }
+        return result.toList()
+    }
+
+    private fun subtitles(html: String, baseUrl: String): List<Pair<String, String>> {
+        val result = LinkedHashMap<String, String>()
+        val doc = Jsoup.parse(html, baseUrl)
+        neonSubtitleUrls(doc, baseUrl).forEach { result[it.first] = it.second }
+
+        val block = Regex(
+            """(?is)tracks\s*:\s*(\[[\s\S]*?\])\s*(?:,\s*(?:captions|image|type|sources|qualityLabels)|[}])"""
+        ).find(html)?.groupValues?.getOrNull(1)
+        val trackArray = block?.let { runCatching { JSONArray(it) }.getOrNull() }
+        if (trackArray != null) {
+            for (i in 0 until trackArray.length()) {
+                val track = trackArray.optJSONObject(i) ?: continue
+                val kind = track.optString("kind").lowercase(Locale.ROOT)
+                if (kind.isNotBlank() && kind !in setOf("captions", "subtitles")) continue
+                val file = track.optString("file").trim()
+                if (file.isBlank() || file == "null") continue
+                val url = normalize(file, baseUrl)
+                val label = track.optString("label").ifBlank { track.optString("language") }
+                val lang = when {
+                    label.contains("turk", true) || label.equals("tr", true) -> "Türkçe"
+                    label.contains("english", true) || label.equals("en", true) -> "İngilizce"
+                    label.contains("forced", true) -> "Türkçe (Forced)"
+                    else -> label.ifBlank { "Altyazı" }
+                }
+                result[url] = lang
+            }
+        }
+        return result.map { it.key to it.value }
+    }
+
+    private fun emit(
+        raw: String,
+        referer: String,
+        sourceLabel: String,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val url = normalize(raw, referer)
+        if (!isMedia(url)) return false
+        val type = if (
+            url.contains(".m3u8", true) || url.contains("/hls/", true) ||
+            url.contains("/txt/master.txt", true)
+        ) ExtractorLinkType.M3U8 else neonMediaType(url)
+        val quality = neonMediaQuality(url)
+        val qualityText = when (quality) {
+            2160 -> "4K"; 1440 -> "1440p"; 1080 -> "1080p"; 720 -> "720p"
+            576 -> "576p"; 540 -> "540p"; 480 -> "480p"; 360 -> "360p"; 240 -> "240p"
+            else -> ""
+        }
+        val label = listOf(sourceLabel, qualityText).filter { it.isNotBlank() }.joinToString(" • ")
+        callback(newExtractorLink(
+            source = name,
+            name = label.ifBlank { name },
+            url = url,
+            type = type
+        ) {
+            this.referer = referer
+            this.quality = quality
+            this.headers = this@HDFilmCehennemi.headers + mapOf("Referer" to referer, "Accept" to "*/*")
+        })
+        return true
+    }
+
+    private suspend fun resolveEmbed(
+        url: String,
+        referer: String,
+        label: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val html = text(
+            url, referer, 10_000L,
+            mapOf("Sec-Fetch-Dest" to "iframe", "Sec-Fetch-Mode" to "navigate")
+        )
+        if (!html.isNullOrBlank()) {
+            subtitles(html, url).forEach { track ->
+                runCatching { neonEmitSubtitle(track.first, track.second, url, subtitleCallback) }
+            }
+            val candidates = LinkedHashSet<String>()
+            extractMedia(html, url).forEach { candidates.add(it) }
+            decodedUrls(html).forEach { candidates.add(normalize(it, url)) }
+            val playerDoc = Jsoup.parse(html, url)
+            playerDoc.select("video[src], video source[src], source[src], video[data-src]").forEach { node ->
+                val direct = normalize(node.attr("src").ifBlank { node.attr("data-src") }, url)
+                if (isMedia(direct)) candidates.add(direct)
+            }
+            var emitted = false
+            candidates.forEach {
+                if (emit(it, url, "$name • $label", callback)) emitted = true
+            }
+            if (emitted) return true
+        }
+
+        // Fallback for third-party players understood by the repository's shared resolver.
+        return runCatching {
+            neonResolveLinks(
+                data = url, sourceName = "$name • $label",
+                subtitleCallback = subtitleCallback, callback = callback,
+                maxDepth = 2, referer = referer
+            )
+        }.getOrDefault(false)
+    }
+
+    override suspend fun loadLinks(
+        data: String,
+        isCasting: Boolean,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit
+    ): Boolean {
+        val pageUrls = data.split(";;").map { it.substringBefore('|').trim() }.filter { it.isNotBlank() }
+        var found = false
+
+        for (rawPage in pageUrls) {
+            val page = normalize(rawPage)
+            val doc = document(page, "$mainUrl/", 12_000L) ?: continue
+            val embeds = ArrayList<Triple<String, String, String>>()
+
+            sources(doc).take(6).forEach { source ->
+                val iframe = videoIframe(source.id, page) ?: return@forEach
+                if (isMedia(iframe)) {
+                    if (emit(iframe, page, name + " • " + source.label, callback)) found = true
+                } else {
+                    embeds.add(Triple(iframe, mainUrl + "/video/" + source.id + "/", source.label))
+                }
+            }
+
+            iframes(doc, page).forEachIndexed { index, iframe ->
+                embeds.add(Triple(iframe, page, if (index == 0) "Ana Kaynak" else "Alternatif $index"))
+            }
+
+            embeds.distinctBy { it.first }.take(8).forEach { item ->
+                if (resolveEmbed(item.first, item.second, item.third, subtitleCallback, callback)) found = true
+            }
+        }
+
+        if (!found) {
+            throw ErrorLoadingException(
+                "$name: oynatılabilir video bağlantısı bulunamadı. Site veya oynatıcı biçimi değişmiş olabilir."
+            )
+        }
+        return true
+    }
+}
