@@ -454,7 +454,7 @@ class HDFilmCehennemi : NeonMainAPI() {
         }
 
         // The /video/{id}/ API commonly returns rapidrame_id instead of an iframe.
-        Regex("""rapidrame_id\\s*=\\s*["']?([^&"'\\s}]+)""", RegexOption.IGNORE_CASE)
+        Regex("""rapidrame_id\s*=\s*["']?([^&"'\s}]+)""", RegexOption.IGNORE_CASE)
             .findAll(cleaned).forEach { match ->
                 val id = match.groupValues[1].trim()
                 if (id.isNotBlank()) {
@@ -462,7 +462,7 @@ class HDFilmCehennemi : NeonMainAPI() {
                     result.add("$mainUrl/playerr/$id")
                 }
             }
-        Regex("""/(?:rplayer|playerr)/([^/?#"'\\s]+)""", RegexOption.IGNORE_CASE)
+        Regex("""/(?:rplayer|playerr)/([^/?#"'\s]+)""", RegexOption.IGNORE_CASE)
             .findAll(cleaned).forEach { match ->
                 val id = match.groupValues[1]
                 result.add("$mainUrl/rplayer/$id/")
@@ -523,7 +523,11 @@ class HDFilmCehennemi : NeonMainAPI() {
     }
 
     private fun base64(value: String): String? = runCatching {
-        String(Base64.decode(value.filterNot { it.isWhitespace() }, Base64.DEFAULT), Charsets.ISO_8859_1)
+        val compact = value.filterNot { it.isWhitespace() }.replace('-', '+').replace('_', '/')
+        val unpadded = compact.trimEnd('=')
+        if (unpadded.length % 4 == 1) return null
+        val padded = unpadded + "=".repeat((4 - unpadded.length % 4) % 4)
+        String(Base64.decode(padded, Base64.DEFAULT), Charsets.ISO_8859_1)
     }.getOrNull()
 
     private fun rot13(value: String): String = value.map { c ->
@@ -538,39 +542,120 @@ class HDFilmCehennemi : NeonMainAPI() {
         value.forEachIndexed { i, c -> append(((c.code - (399756995L % (i + 5)) + 256) % 256).toChar()) }
     }
 
-    private fun parseDecoders(html: String): List<Decoder> {
-        val source = html.replace("\\/", "/").replace("\\u002F", "/").replace("\\\"", "\"")
-        val fn = Regex("""function\s+(dc_[A-Za-z0-9_$]+)\s*\(\s*[\w$]+\s*\)\s*\{([\s\S]*?)\n\}""")
-        val output = ArrayList<Decoder>()
-        fn.findAll(source).forEach { match ->
-            val name = match.groupValues[1]
-            val body = match.groupValues[2]
-            val call = Regex(Regex.escape(name) + """\s*\(\s*\[([^\]]+)\]\s*\)""").find(source)
-                ?: return@forEach
-            val parts = Regex("\"((?:\\\\.|[^\"\\\\])*)\"").findAll(call.groupValues[1])
-                .map { it.groupValues[1].replace("\\/", "/").replace("\\\"", "\"") }.toList()
-            if (parts.isEmpty()) return@forEach
+    private data class PositionedStep(val position: Int, val step: DecodeStep)
 
-            val ops = ArrayList<Pair<Int, DecodeStep>>()
-            Regex("""\batob\s*\(\s*result\s*\)""").findAll(body).forEach {
-                ops.add(it.range.first to DecodeStep("base64"))
+    private fun findBalancedEnd(
+        source: String,
+        start: Int,
+        open: Char = '{',
+        close: Char = '}'
+    ): Int {
+        var depth = 0
+        var quote: Char? = null
+        var escaped = false
+
+        for (i in start until source.length) {
+            val ch = source[i]
+            if (quote != null) {
+                if (escaped) escaped = false
+                else if (ch == '\\') escaped = true
+                else if (ch == quote) quote = null
+                continue
             }
-            Regex("""result\s*\.\s*split\s*\(\s*['"]{2}\s*\)\s*\.\s*reverse\s*\(\s*\)\s*\.\s*join\s*\(\s*['"]{2}\s*\)""")
-                .findAll(body).forEach { ops.add(it.range.first to DecodeStep("reverse")) }
-            Regex("""\(\s*o\s*-\s*base\s*\+\s*(\d+)\s*\)\s*%\s*26""").findAll(body).forEach {
-                ops.add(it.range.first to DecodeStep("rot", it.groupValues[1].toInt()))
+            if (ch == '"' || ch == '\'' || ch == '`') {
+                quote = ch
+                continue
             }
-            Regex("""charCode\s*-\s*\(\s*(\d+)\s*%\s*\(\s*i\s*\+\s*(\d+)\s*\)\s*\)""").findAll(body).forEach {
-                ops.add(it.range.first to DecodeStep("unmix", it.groupValues[1].toInt(), it.groupValues[2].toInt()))
-            }
-            Regex("""(?is)(?:var|let|const)\s+acc\s*=\s*(\d+)[\s\S]{0,500}?acc\s*=\s*\(\s*acc\s*\+\s*(\d+)\s*\)\s*%\s*256""")
-                .findAll(body).forEach {
-                    ops.add(it.range.first to DecodeStep("xor", it.groupValues[1].toInt(), it.groupValues[2].toInt()))
+            when (ch) {
+                open -> depth++
+                close -> {
+                    depth--
+                    if (depth == 0) return i
                 }
-            val ordered = ops.sortedBy { it.first }.map { it.second }
-            if (ordered.isNotEmpty()) output.add(Decoder(parts, ordered))
+            }
         }
-        return output
+        return -1
+    }
+
+    private fun extractQuotedParts(arrayText: String): List<String> {
+        val pattern = Regex("""(?s)"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'""")
+        return pattern.findAll(arrayText).map { match ->
+            (match.groupValues[1].takeIf { it.isNotEmpty() } ?: match.groupValues[2])
+                .replace("\\/", "/")
+                .replace("\\\"", "\"")
+                .replace("\\'", "'")
+                .replace("\\\\", "\\")
+        }.toList()
+    }
+
+    private fun parseDecodeSteps(body: String): List<DecodeStep> {
+        val found = ArrayList<PositionedStep>()
+
+        Regex("""(?:=|\b)return?\s*atob\s*\(|=\s*(?:window\.)?atob\s*\(""")
+            .findAll(body).forEach { found.add(PositionedStep(it.range.first, DecodeStep("base64"))) }
+
+        Regex("""\.split\(\s*(?:''|"")\s*\)\s*\.reverse\(\)\s*\.join\(\s*(?:''|"")\s*\)""")
+            .findAll(body).forEach { found.add(PositionedStep(it.range.first, DecodeStep("reverse"))) }
+
+        Regex("""\(\s*o\s*-\s*base\s*\+\s*(-?\d+)\s*\)\s*%\s*26""")
+            .findAll(body).forEach {
+                found.add(PositionedStep(it.range.first, DecodeStep("rot", it.groupValues[1].toInt())))
+            }
+
+        Regex("""charCode\s*=\s*\(\(charCode\s*-\s*\(\s*(-?\d+)\s*%\s*\(\s*i\s*\+\s*(\d+)\s*\)\s*\)\s*%\s*256""")
+            .findAll(body).forEach {
+                found.add(PositionedStep(
+                    it.range.first,
+                    DecodeStep("unmix", it.groupValues[1].toInt(), it.groupValues[2].toInt())
+                ))
+            }
+
+        Regex("""(?:var|let|const)\s+acc\s*=\s*(\d+)[\s\S]{0,320}?acc\s*=\s*\(\s*acc\s*\+\s*(\d+)\s*\)\s*%\s*256""")
+            .findAll(body).forEach {
+                found.add(PositionedStep(
+                    it.range.first,
+                    DecodeStep("xor", it.groupValues[1].toInt(), it.groupValues[2].toInt())
+                ))
+            }
+
+        return found.sortedBy { it.position }.map { it.step }
+            .fold(ArrayList<DecodeStep>()) { acc, step ->
+                if (acc.lastOrNull() != step) acc.add(step)
+                acc
+            }
+    }
+
+    private fun parseDecoders(html: String): List<Decoder> {
+        val source = html.replace("\\/", "/").replace("\\u002F", "/")
+            .replace("\\\"", "\"")
+        val functionRegex = Regex(
+            """function\s+(dc_[A-Za-z0-9_$]+)\s*\(\s*[A-Za-z0-9_$]+\s*\)\s*\{""",
+            RegexOption.IGNORE_CASE
+        )
+        val output = ArrayList<Decoder>()
+
+        functionRegex.findAll(source).forEach { fn ->
+            val openBrace = source.indexOf('{', fn.range.last)
+            if (openBrace < 0) return@forEach
+            val closeBrace = findBalancedEnd(source, openBrace)
+            if (closeBrace <= openBrace) return@forEach
+
+            val name = fn.groupValues[1]
+            val body = source.substring(openBrace + 1, closeBrace)
+            val call = Regex(Regex.escape(name) + """\s*\(\s*\[""")
+                .find(source) ?: return@forEach
+            val arrayOpen = source.indexOf('[', call.range.last)
+            if (arrayOpen < 0) return@forEach
+            val arrayClose = findBalancedEnd(source, arrayOpen, '[', ']')
+            if (arrayClose <= arrayOpen) return@forEach
+
+            val parts = extractQuotedParts(source.substring(arrayOpen + 1, arrayClose))
+            val steps = parseDecodeSteps(body)
+            if (parts.isNotEmpty() && steps.isNotEmpty()) {
+                output.add(Decoder(parts, steps))
+            }
+        }
+        return output.distinctBy { it.parts.joinToString("|") + it.steps.joinToString("|") }
     }
 
     private fun applyDecoder(decoder: Decoder): String? {
@@ -726,6 +811,25 @@ class HDFilmCehennemi : NeonMainAPI() {
                 if (emit(it, url, "$name • $label", callback)) emitted = true
             }
             if (emitted) return true
+
+            // Some player versions keep the changing decoder in a separately loaded script.
+            val scriptUrls = Jsoup.parse(html, url).select("script[src]")
+                .mapNotNull { normalize(it.attr("src"), url).takeIf { u -> u.isNotBlank() } }
+                .distinct().take(10)
+            for (scriptUrl in scriptUrls) {
+                val script = text(scriptUrl, url, 10_000L, mapOf("Accept" to "*/*")).orEmpty()
+                if (script.isBlank()) continue
+                val scriptCandidates = LinkedHashSet<String>()
+                extractMedia(script, scriptUrl).forEach(scriptCandidates::add)
+                decodedUrls(script).forEach {
+                    normalize(it, scriptUrl).takeIf { u -> u.isNotBlank() }?.let(scriptCandidates::add)
+                }
+                var scriptEmitted = false
+                scriptCandidates.forEach {
+                    if (emit(it, url, "$name • $label", callback)) scriptEmitted = true
+                }
+                if (scriptEmitted) return true
+            }
         }
 
         // Fallback for third-party players understood by the repository's shared resolver.
