@@ -1,14 +1,14 @@
-# 🔴 HDFilmCehennemi
+# 🟡 HDFilmCehennemi
 
 Kodda kayıtlı domain: https://www.hdfilmcehennemi.is
 
 Son HTTP URL: https://www.hdfilmcehennemi.is
 
-HTTP: ❌ 451
+HTTP: ❌ 403
 
-Anti-bot engeli: hayır
+Anti-bot engeli: evet
 
-Sayfa başlığı: 451 - Yasal Nedenlerle Erisime Kapali
+Sayfa başlığı: Access denied | www.hdfilmcehennemi.is used Cloudflare to restrict access | www.hdfilmcehennemi.is | Cloudflare
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
