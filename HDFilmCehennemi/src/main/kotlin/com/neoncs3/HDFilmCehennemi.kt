@@ -283,8 +283,8 @@ class HDFilmCehennemi : NeonMainAPI() {
         val duration = doc.selectFirst("span.sure, div.duration")?.text()?.filter { it.isDigit() }?.toIntOrNull()
         val episodeData = episodes(doc, page)
 
-        if (episodeData.isEmpty()) {
-            return newMovieLoadResponse(title, page, TvType.Movie, page) {
+        val loaded: LoadResponse = if (episodeData.isEmpty()) {
+            newMovieLoadResponse(title, page, TvType.Movie, page) {
                 posterUrl = poster
                 backgroundPosterUrl = backdrop
                 posterHeaders = this@HDFilmCehennemi.posterHeaders
@@ -294,24 +294,26 @@ class HDFilmCehennemi : NeonMainAPI() {
                 this.score = score
                 this.duration = duration
             }
-        }
-        val episodeList = episodeData.map { item ->
-            newEpisode(item.urls.joinToString(";;")) {
-                name = item.title
-                season = item.season
-                episode = item.episode
+        } else {
+            val episodeList = episodeData.map { item ->
+                newEpisode(item.urls.joinToString(";;")) {
+                    name = item.title
+                    season = item.season
+                    episode = item.episode
+                    posterUrl = poster
+                }
+            }
+            newTvSeriesLoadResponse(title, page, TvType.TvSeries, episodeList) {
                 posterUrl = poster
+                backgroundPosterUrl = backdrop
+                posterHeaders = this@HDFilmCehennemi.posterHeaders
+                this.plot = plot
+                this.year = year
+                this.tags = tags
+                this.score = score
             }
         }
-        return newTvSeriesLoadResponse(title, page, TvType.TvSeries, episodeList) {
-            posterUrl = poster
-            backgroundPosterUrl = backdrop
-            posterHeaders = this@HDFilmCehennemi.posterHeaders
-            this.plot = plot
-            this.year = year
-            this.tags = tags
-            this.score = score
-        }
+        return neonEnrichResponse(loaded, doc, page)
     }
 
     private val hiddenCss = Regex(
