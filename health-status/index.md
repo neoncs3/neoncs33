@@ -21,7 +21,7 @@ Bu rapor tools/provider_health.py tarafından otomatik güncellenir.
 | **DiziPal** | 🟡 | https://dizipal1586.com | https://dizipal1608.com | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **Dramadizilerim** | 🟢 | https://dramadizilerim.com | https://dramadizilerim1.com | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **FilmModu** | 🟢 | https://www.filmmodu.one | https://www.filmmodu.one | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
-| **HDFilmCehennemi** | 🔴 | https://www.hdfilmcehennemi.is | https://www.hdfilmcehennemi.is | ❌ (451) | 0 / 0 | ✅ | ✅ | ❌ | ✅ |
+| **HDFilmCehennemi** | 🔴 | https://www.hdfilmcehennemi.is | https://www.hdfilmcehennemi.is | ❌ (451) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **InatBox** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **JetFilmizle** | 🟢 | https://jetfilmizle.app | https://jetfilmizle.uk | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **NeonHub** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
