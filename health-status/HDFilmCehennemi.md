@@ -1,6 +1,6 @@
 # 🔴 HDFilmCehennemi
 
-Kodda kayıtlı domain: https://www.hdfilmcehennemi.ws
+Kodda kayıtlı domain: https://www.hdfilmcehennemi.is
 
 Son HTTP URL: https://www.hdfilmcehennemi.is
 
