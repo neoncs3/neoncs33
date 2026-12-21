@@ -20,10 +20,12 @@ import java.util.Locale
  * Uses regular HTTP requests and the repository's shared resolver.
  */
 class HDFilmCehennemi : NeonMainAPI() {
-    override var mainUrl = "https://www.hdfilmcehennemi.is"
+    override var mainUrl = "https://www.hdfilmcehennemi.ws"
     override var name = "HDFilmCehennemi"
     override var lang = "tr"
     override val hasMainPage = true
+    // Load catalogue rows concurrently to avoid the long one-by-one startup delay.
+    override var sequentialMainPage = false
     override val hasQuickSearch = false
     override val usesWebView = false
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
@@ -119,8 +121,25 @@ class HDFilmCehennemi : NeonMainAPI() {
     }
 
     private suspend fun document(url: String, referer: String = "$mainUrl/", timeout: Long = 10_000L): Document? {
-        val html = text(url, referer, timeout) ?: return null
-        return Jsoup.parse(html, url).takeIf { valid(it) }
+        val page = normalize(url, referer)
+        // First try a normal, short HTTP request. Do not spend up to two minutes
+        // running a browser challenge for a catalogue/detail click.
+        val quickHtml = fastText(page, referer, timeout.coerceAtMost(6_000L))
+        if (!quickHtml.isNullOrBlank()) {
+            val quickDoc = Jsoup.parse(quickHtml, page)
+            if (valid(quickDoc)) return quickDoc
+
+            val challenged = quickDoc.title().contains("Just a moment", true) ||
+                quickDoc.title().contains("Attention Required", true) ||
+                quickHtml.contains("_cf_chl_opt", true) ||
+                quickHtml.contains("challenges.cloudflare.com", true)
+            if (challenged) return null
+        }
+
+        // Retain the Cloudflare-aware path for ordinary transport failures,
+        // but cap the request timeout.
+        val html = text(page, referer, timeout.coerceAtMost(8_000L)) ?: return null
+        return Jsoup.parse(html, page).takeIf { valid(it) }
     }
 
     private fun posterCandidate(raw: String?, base: String): String? {
@@ -135,12 +154,16 @@ class HDFilmCehennemi : NeonMainAPI() {
     }
 
     private fun image(image: Element, base: String): String? {
+        val background = Regex("""(?i)url\(['"]?([^'")]+)""")
+            .find(image.attr("style"))?.groupValues?.getOrNull(1).orEmpty()
         val values = listOf(
-            image.attr("data-src"), image.attr("data-lazy-src"), image.attr("data-original"),
-            image.attr("data-original-src"), image.attr("data-lazy"), image.attr("data-image"),
-            image.attr("data-poster"), image.attr("src"),
+            image.attr("data-src"), image.attr("data-lazy-src"), image.attr("data-lazyload"),
+            image.attr("data-original"), image.attr("data-original-src"), image.attr("data-lazy"),
+            image.attr("data-image"), image.attr("data-poster"), image.attr("data-bg"),
+            image.attr("data-background"), image.attr("src"),
             image.attr("data-srcset").substringBefore(",").substringBefore(" ").trim(),
-            image.attr("srcset").substringBefore(",").substringBefore(" ").trim()
+            image.attr("srcset").substringBefore(",").substringBefore(" ").trim(),
+            background
         )
         return values.firstNotNullOfOrNull { posterCandidate(it, base) }
     }
@@ -156,10 +179,19 @@ class HDFilmCehennemi : NeonMainAPI() {
         return doc.selectFirst("img.lazyload")?.let { image(it, base) } ?: neonPoster(doc, base)
     }
 
-    private fun cardTitle(card: Element): String =
-        card.attr("title").removeSuffix(" izle").trim()
-            .ifBlank { card.selectFirst("img")?.attr("alt")?.removeSuffix(" izle")?.trim().orEmpty() }
-            .ifBlank { card.selectFirst("h2, h3, .title")?.text()?.trim().orEmpty() }
+    private fun cardTitle(card: Element): String {
+        val img = card.selectFirst("img")
+        val titleSelectors = "h2, h3, .title, .film-title, .movie-title, .entry-title, .post-title, .card-title, .name, [class*=title]"
+        return listOf(
+            card.attr("title"),
+            img?.attr("alt").orEmpty(),
+            img?.attr("title").orEmpty(),
+            card.selectFirst(titleSelectors)?.text().orEmpty(),
+            card.parent()?.selectFirst(titleSelectors)?.text().orEmpty()
+        ).firstNotNullOfOrNull { value ->
+            value.removeSuffix(" izle").trim().takeIf { it.isNotBlank() }
+        }.orEmpty()
+    }
 
     private fun response(title: String, url: String, poster: String?): SearchResponse {
         val isSeries = url.contains("/dizi/", true) || url.contains("/series/", true) || url.contains("/tv/", true)
@@ -178,14 +210,16 @@ class HDFilmCehennemi : NeonMainAPI() {
 
     private fun cards(doc: Document): List<SearchResponse> {
         val base = doc.location().ifBlank { mainUrl }
-        // Category templates do not always assign the "poster" class.
-        // The upstream provider identifies cards through titled anchor elements.
-        return doc.select("a[href][title], a.poster[href], a[href]:has(img)").mapNotNull { card ->
+        return doc.select(
+            "a[href][title], a.poster[href], a[href]:has(img), a[href]:has([data-src]), a[href]:has([style*=background])"
+        ).mapNotNull { card ->
             val url = normalize(card.attr("href"), base)
             val title = cardTitle(card)
             if (url.isBlank() || title.isBlank()) return@mapNotNull null
 
-            val poster = card.selectFirst("img")?.let { image(it, base) }
+            val posterNode = card.selectFirst("img, [data-src], [data-lazy-src], [data-original], [data-poster], [style*=background]")
+                ?: card.parent()?.selectFirst("img, [data-src], [data-lazy-src], [data-original], [data-poster], [style*=background]")
+            val poster = posterNode?.let { image(it, base) }
                 ?: posterCandidate(card.attr("data-poster"), base)
                 ?: posterCandidate(card.attr("data-image"), base)
             response(title, url, poster)
@@ -217,16 +251,13 @@ class HDFilmCehennemi : NeonMainAPI() {
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val path = request.data.removePrefix("$mainUrl/").trim('/')
-        // Use a single request per row. The homepage keeps its JSON endpoint;
-        // genre rows read the actual /tur/... HTML page with its poster links.
-        val endpoint = if (path == "home" || page > 1) {
-            "$mainUrl/load/page/$page/$path/"
-        } else {
-            "$mainUrl/$path/"
-        }
+        // The site returns catalogue cards through the same AJAX endpoint for
+        // home and /tur/ category rows. Fetching /tur/ directly bypasses that
+        // fragment and caused empty category rows.
+        val endpoint = "$mainUrl/load/page/$page/$path/"
         val raw = fastText(
-            endpoint, "$mainUrl/", 6_000L,
-            mapOf("X-Requested-With" to "fetch", "Accept" to "application/json, text/html, */*")
+            endpoint, "$mainUrl/", 5_000L,
+            mapOf("X-Requested-With" to "fetch", "Accept" to "*/*")
         )
 
         val payload = htmlPayload(raw)
