@@ -13,7 +13,7 @@ import java.util.Locale
 
 /**
  * HDFilmCehennemi poster and playback provider.
- * No Settings page, BaseSettings or WebView.
+ * Uses regular HTTP requests and the repository's shared resolver.
  */
 class HDFilmCehennemi : NeonMainAPI() {
     override var mainUrl = "https://www.hdfilmcehennemi.is"
