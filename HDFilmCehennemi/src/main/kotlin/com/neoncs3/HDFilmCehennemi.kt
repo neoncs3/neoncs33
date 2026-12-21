@@ -107,7 +107,9 @@ class HDFilmCehennemi : NeonMainAPI() {
     }
 
     private fun collectionPageUrls(document: Document): List<String> {
-        return document.select("a[href*='/seri-filmler/']")
+        val collectionCards = document.select("a[class*=group/poster][href*='/seri-filmler/']")
+        val source = if (collectionCards.isNotEmpty()) collectionCards else document.select("a[href*='/seri-filmler/']")
+        return source
             .mapNotNull { absoluteUrl(it.attr("href")) }
             .filter { url ->
                 val path = url.substringAfter("$mainUrl/").trim('/')
@@ -136,7 +138,7 @@ class HDFilmCehennemi : NeonMainAPI() {
                 ).document
             }.getOrNull() ?: continue
 
-            collectionDocument.select("a[class*=group/poster][href], a[href].group\\/poster")
+            collectionDocument.select("a[class*=group/poster][href]")
                 .mapNotNull { it.toSearchResult() }
                 .filterNot { it.url.contains("/seri-filmler/", true) }
                 .forEach { result ->
@@ -179,16 +181,19 @@ class HDFilmCehennemi : NeonMainAPI() {
 
     override suspend fun search(query: String): List<SearchResponse> {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val response = app.post(
-            "$mainUrl/api/search?q=$encoded",
-            headers = pageHeaders() + mapOf(
-                "X-Requested-With" to "XMLHttpRequest",
-                "Accept" to "application/json"
-            ),
-            referer = "$mainUrl/"
+        val searchUrl = "$mainUrl/api/search?q=$encoded"
+        val searchHeaders = pageHeaders() + mapOf(
+            "X-Requested-With" to "XMLHttpRequest",
+            "Accept" to "application/json"
         )
-
-        val root = runCatching { JSONObject(response.text) }.getOrNull() ?: return emptyList()
+        val postText = runCatching {
+            app.post(searchUrl, headers = searchHeaders, referer = "$mainUrl/").text
+        }.getOrNull().orEmpty()
+        val getText = if (postText.isBlank()) runCatching {
+            app.get(searchUrl, headers = searchHeaders, referer = "$mainUrl/").text
+        }.getOrNull().orEmpty() else ""
+        val responseText = postText.ifBlank { getText }
+        val root = runCatching { JSONObject(responseText) }.getOrNull() ?: return emptyList()
         val rows = root.optJSONArray("data")
             ?: root.optJSONArray("result")
             ?: root.optJSONArray("results")
@@ -503,10 +508,19 @@ class HDFilmCehennemi : NeonMainAPI() {
         serviceName: String,
         languageLabel: String,
         qualityLabel: String,
-        callback: (ExtractorLink) -> Unit
+        callback: (ExtractorLink) -> Unit,
+        forceHls: Boolean = false
     ) {
-        val url = absoluteUrl(streamUrl, playerOrigin(playerUrl)) ?: return
-        val type = if (url.substringBefore('?').endsWith(".m3u8", true)) {
+        var url = absoluteUrl(streamUrl, playerOrigin(playerUrl)) ?: return
+        val path = url.substringBefore('?').substringBefore('#')
+        val isMp4 = path.endsWith(".mp4", true)
+        val isHls = forceHls || path.endsWith(".m3u8", true) ||
+            path.endsWith(".txt", true) || url.contains("master.txt", true) ||
+            url.contains("manifest", true)
+        if (isHls && !url.contains('#')) {
+            url += "#.m3u8"
+        }
+        val type = if (isHls && !isMp4) {
             ExtractorLinkType.M3U8
         } else {
             ExtractorLinkType.VIDEO
@@ -580,7 +594,8 @@ class HDFilmCehennemi : NeonMainAPI() {
             serviceName.ifBlank { "VidLoad" },
             languageLabel,
             qualityLabel,
-            callback
+            callback,
+            forceHls = true
         )
         return true
     }
@@ -620,7 +635,8 @@ class HDFilmCehennemi : NeonMainAPI() {
             serviceName.ifBlank { "VidMoly" },
             languageLabel,
             qualityLabel,
-            callback
+            callback,
+            forceHls = true
         )
         return true
     }
