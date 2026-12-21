@@ -1,3 +1,4 @@
+// NeonCS3 provider module metadata.
 version = 1
 cloudstream {
     description = "HDFilmCehennemi film ve dizi sağlayıcısı"
