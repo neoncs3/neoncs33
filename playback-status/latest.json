@@ -1,7 +1,70 @@
 {
-  "results": [],
-  "pass": 0,
+  "results": [
+    {
+      "provider": "Shortizle • Aksiyon afiş testi",
+      "status": "FAIL",
+      "query": null,
+      "item": null,
+      "links": 0,
+      "positionMs": 0,
+      "error": "Aksiyon kategorisi boş döndü."
+    },
+    {
+      "provider": "HDFilmCehennemi • Site içi arama testi",
+      "status": "PASS",
+      "query": "In the Grey; Dexter Resurrection",
+      "item": "In the Grey, Gri Kurt, Dexter: Resurrection",
+      "links": 3,
+      "positionMs": 0,
+      "error": null
+    },
+    {
+      "provider": "HDFilmCehennemi • Seri Filmler ayrı afiş testi",
+      "status": "PASS",
+      "query": null,
+      "item": "Seri Filmler",
+      "links": 25,
+      "positionMs": 0,
+      "error": null
+    },
+    {
+      "provider": "HDFilmCehennemi • Dizi türü ve bölüm listesi",
+      "status": "PASS",
+      "query": null,
+      "item": "Dexter: Resurrection izle",
+      "links": 20,
+      "positionMs": 0,
+      "error": null
+    },
+    {
+      "provider": "HDFilmCehennemi • Matrix film gerçek oynatma",
+      "status": "PASS",
+      "query": null,
+      "item": "HDFilmCehennemi • Matrix film gerçek oynatma",
+      "links": 2,
+      "positionMs": 3231,
+      "error": null
+    },
+    {
+      "provider": "HDFilmCehennemi • Dexter S2E8 gerçek oynatma",
+      "status": "PASS",
+      "query": null,
+      "item": "HDFilmCehennemi • Dexter S2E8 gerçek oynatma",
+      "links": 1,
+      "positionMs": 3053,
+      "error": null
+    },
+    {
+      "provider": "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
+      "status": "FAIL",
+      "query": null,
+      "item": "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
+      "links": 0,
+      "positionMs": 0,
+      "error": "loadLinks=false. Aday denemeleri: doğrudan: Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma -> bağlantı yok (loadLinks=false)"
+    }
+  ],
+  "pass": 5,
   "blocked": 0,
-  "fail": 1,
-  "error": "Playback raporu alınamadı ve logcat içinde NEON_PLAYBACK sonucu bulunamadı"
+  "fail": 2
 }
