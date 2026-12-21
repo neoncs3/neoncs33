@@ -58,6 +58,9 @@ class NeonPlaybackSmokeTest {
         val posterOnly: Boolean = false,
         val catalogPosterOnly: Boolean = false,
         val directLive: Boolean = false,
+        // HDFilmCehennemi-specific catalogue and type regression checks.
+        val hdfilmCollectionOnly: Boolean = false,
+        val hdfilmSeriesOnly: Boolean = false,
     )
     data class Result(
         val provider: String,
@@ -403,16 +406,33 @@ class NeonPlaybackSmokeTest {
             apiName = "Shortizle",
         ),
         Target(
-            name = "HDFilmCehennemi • .land katalog afiş testi",
-            queries = listOf("In the Grey", "Unaccustomed Earth"),
+            name = "HDFilmCehennemi • Seri Filmler ayrı afiş testi",
+            queries = emptyList(),
             pluginInternalName = "HDFilmCehennemi",
             apiName = "HDFilmCehennemi",
-            catalogPosterOnly = true,
+            hdfilmCollectionOnly = true,
         ),
         Target(
-            name = "HDFilmCehennemi • SetPlay gerçek oynatma",
+            name = "HDFilmCehennemi • Dizi türü ve bölüm listesi",
             queries = emptyList(),
-            directUrls = listOf("https://www.hdfilmcehennemi.land/film/in-the-grey-2026-izle/"),
+            directUrls = listOf("https://www.hdfilmcehennemi2.biz/dizi/dexter-resurrection-izle/"),
+            pluginInternalName = "HDFilmCehennemi",
+            directOnly = true,
+            apiName = "HDFilmCehennemi",
+            hdfilmSeriesOnly = true,
+        ),
+        Target(
+            name = "HDFilmCehennemi • Matrix film gerçek oynatma",
+            queries = emptyList(),
+            directUrls = listOf("https://www.hdfilmcehennemi2.biz/matrix-1-izle/"),
+            pluginInternalName = "HDFilmCehennemi",
+            directOnly = true,
+            apiName = "HDFilmCehennemi",
+        ),
+        Target(
+            name = "HDFilmCehennemi • Dexter S2E8 gerçek oynatma",
+            queries = emptyList(),
+            directUrls = listOf("https://www.hdfilmcehennemi2.biz/dizi/dexter-resurrection/sezon-2/bolum-8/"),
             pluginInternalName = "HDFilmCehennemi",
             directOnly = true,
             apiName = "HDFilmCehennemi",
@@ -1052,6 +1072,89 @@ class NeonPlaybackSmokeTest {
         )
     }
 
+    private suspend fun testHdfilmCollectionCards(
+        api: MainAPI,
+        target: Target,
+    ): Result {
+        val page = api.mainPage.firstOrNull { it.name.contains("Seri Filmler", true) }
+            ?: return Result(target.name, "FAIL", error = "Seri Filmler ana sayfa kategorisi bulunamadı.")
+
+        val cards = runCatching {
+            api.getMainPage(
+                1,
+                MainPageRequest(page.name, page.data, page.horizontalImages),
+            )?.items?.flatMap { it.list }.orEmpty()
+        }.getOrElse {
+            return Result(target.name, "FAIL", error = "Seri Filmler sayfası yüklenemedi: " + err(it))
+        }
+
+        val collectionCards = cards.filter { it.url.contains("/seri-filmler/", true) }
+        val missingPosters = cards.filter { it.posterUrl.isNullOrBlank() }
+        val ok = cards.size >= 2 && collectionCards.isEmpty() && missingPosters.isEmpty()
+        val error = if (ok) null else buildString {
+            append("Ayrı film kartı sayısı=")
+            append(cards.size)
+            append(", koleksiyon bağlantısı olarak kalan=")
+            append(collectionCards.size)
+            append(", afişi olmayan=")
+            append(missingPosters.size)
+            if (missingPosters.isNotEmpty()) {
+                append(" (")
+                append(missingPosters.take(4).joinToString { it.name })
+                append(")")
+            }
+        }
+
+        Log.i(
+            "NEON_PLAYBACK",
+            "HDFilmCehennemi collection cards=" + cards.size +
+                " collectionLinks=" + collectionCards.size +
+                " missingPosters=" + missingPosters.size,
+        )
+        return Result(
+            provider = target.name,
+            status = if (ok) "PASS" else "FAIL",
+            item = "Seri Filmler",
+            links = cards.size,
+            error = error,
+        )
+    }
+
+    private suspend fun testHdfilmSeriesType(
+        api: MainAPI,
+        target: Target,
+    ): Result {
+        val url = target.directUrls.firstOrNull()
+            ?: return Result(target.name, "FAIL", error = "Dizi test URL'si tanımlı değil.")
+        val loaded = runCatching { api.load(url) }.getOrElse {
+            return Result(target.name, "FAIL", item = url, error = "Dizi load() hatası: " + err(it))
+        }
+
+        if (loaded !is TvSeriesLoadResponse) {
+            return Result(
+                target.name,
+                "FAIL",
+                item = url,
+                error = "Dizi TvSeriesLoadResponse yerine beklenmeyen tür döndürdü.",
+            )
+        }
+
+        val episodes = loaded.episodes
+        val playableEpisodeUrls = episodes.count {
+            it.data.contains("/sezon-", true) && it.data.contains("/bolum-", true)
+        }
+        val ok = episodes.isNotEmpty() && playableEpisodeUrls == episodes.size
+        val error = if (ok) null else
+            "Bölüm sayısı=" + episodes.size + ", sezon/bölüm adresi doğru olan=" + playableEpisodeUrls + "."
+        return Result(
+            provider = target.name,
+            status = if (ok) "PASS" else "FAIL",
+            item = loaded.name,
+            links = episodes.size,
+            error = error,
+        )
+    }
+
     private suspend fun testShortizleCatalogPosters(
         api: MainAPI,
         target: Target,
@@ -1124,6 +1227,12 @@ class NeonPlaybackSmokeTest {
         }
         if (target.catalogPosterOnly) {
             return testShortizleCatalogPosters(api, target)
+        }
+        if (target.hdfilmCollectionOnly) {
+            return testHdfilmCollectionCards(api, target)
+        }
+        if (target.hdfilmSeriesOnly) {
+            return testHdfilmSeriesType(api, target)
         }
 
         // Probe the provider origin before attributing an empty video-link list to the
@@ -1416,6 +1525,7 @@ class NeonPlaybackSmokeTest {
         val expectedPlugins = buildSet {
             if (localPlugins.any { it.equals("NeonHub", true) }) add("NeonHub")
             if (requestedProviders.any { it.equals("AsyaWatch", true) }) add("AsyaWatch")
+            if (requestedProviders.any { it.equals("HDFilmCehennemi", true) }) add("HDFilmCehennemi")
             if (requestedProviders.any { it.equals("DiziCaN", true) }) add("DiziCaN")
             if (requestedProviders.any { it.equals("NewTV Live", true) }) add("NewTVLive")
             if (requestedProviders.any { it.equals("Canlı Radyo Dinle", true) }) add("CanliRadyoDinle")
