@@ -1,10 +1,10 @@
 // NeonCS3 provider module metadata.
-version = 3
+version = 4
 cloudstream {
-    description = "HDFilmCehennemi film ve dizi sağlayıcısı"
+    description = "HDFilmCehennemi .land film ve dizi sağlayıcısı"
     authors = listOf("neoncs3")
     status = 1
     tvTypes = listOf("Movie", "TvSeries")
     language = "tr"
-    iconUrl = "https://www.hdfilmcehennemi.is/favicon.ico"
+    iconUrl = "https://www.hdfilmcehennemi.land/favicon.ico"
 }
