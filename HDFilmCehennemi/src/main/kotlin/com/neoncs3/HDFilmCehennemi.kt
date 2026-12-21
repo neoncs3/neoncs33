@@ -3,6 +3,9 @@ package com.neoncs3
 import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
+import com.lagradost.cloudstream3.network.CloudflareKiller
+import okhttp3.Interceptor
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
@@ -26,12 +29,12 @@ class HDFilmCehennemi : NeonMainAPI() {
 
     private val ua =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36"
+            "(KHTML, like Gecko) Chrome/154.0.0.0 Safari/537.36"
 
     private val headers: Map<String, String>
         get() = neonHeaders + mapOf(
             "User-Agent" to ua,
-            "Accept" to "text/html,application/xhtml+xml,application/json,*/*",
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language" to "tr-TR,tr;q=0.9,en;q=0.8",
             "Referer" to "$mainUrl/"
         )
@@ -39,15 +42,34 @@ class HDFilmCehennemi : NeonMainAPI() {
     private val posterHeaders: Map<String, String>
         get() = headers + ("Accept" to "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
 
+    // Some detail pages are protected by a Cloudflare browser check.
+    // Keep the normal HTTP path; only hand challenge pages to CloudflareKiller.
+    private val cloudflareKiller by lazy { CloudflareKiller() }
+    private val cloudflareInterceptor by lazy {
+        object : Interceptor {
+            override fun intercept(chain: Interceptor.Chain): Response {
+                val response = chain.proceed(chain.request())
+                val body = runCatching {
+                    response.peekBody(1024L * 1024L).string()
+                }.getOrDefault("")
+                if (body.contains("Just a moment", true)) {
+                    response.close()
+                    return cloudflareKiller.intercept(chain)
+                }
+                return response
+            }
+        }
+    }
+
     private val rows = listOf(
         "Son Eklenen Filmler" to "home",
-        "Aile" to "genres/aile-filmleri-izleyin-11",
-        "Aksiyon" to "genres/aksiyon-filmleri-izleyin-9",
-        "Animasyon" to "genres/animasyon-filmlerini-izleyin-5",
-        "Belgesel" to "genres/belgesel-filmlerini-izle-2",
-        "Bilim Kurgu" to "genres/bilim-kurgu-filmlerini-izleyin-9",
-        "Dram" to "genres/dram-filmlerini-izle-4",
-        "Gerilim" to "genres/gerilim-filmlerini-izle-5"
+        "Aile" to "categories/aile-filmleri-izleyin-11",
+        "Aksiyon" to "categories/aksiyon-filmleri-izleyin-9",
+        "Animasyon" to "categories/animasyon-filmlerini-izleyin-5",
+        "Belgesel" to "categories/belgesel-filmlerini-izle-2",
+        "Bilim Kurgu" to "categories/bilim-kurgu-filmlerini-izleyin-9",
+        "Dram" to "categories/dram-filmlerini-izle-4",
+        "Gerilim" to "categories/gerilim-filmlerini-izle-5"
     )
     override val mainPage: List<MainPageData>
         get() = rows.map { MainPageData(it.first, it.second, false) }
@@ -76,7 +98,8 @@ class HDFilmCehennemi : NeonMainAPI() {
             headers = headers + mapOf("Referer" to referer) + extra,
             referer = referer,
             timeout = timeout,
-            allowRedirects = true
+            allowRedirects = true,
+            interceptor = cloudflareInterceptor
         ).takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
     }.getOrNull()
 
@@ -89,7 +112,7 @@ class HDFilmCehennemi : NeonMainAPI() {
             title.contains("Checking your browser", true) ||
             html.contains("_cf_chl_opt") || html.contains("challenges.cloudflare.com")
         ) return false
-        return document.selectFirst("h1") != null ||
+        return document.selectFirst("h1.section-title, h1, meta[property=og:title], article.post-info-content") != null ||
             document.select("a.poster[href], iframe[src], [data-video]").isNotEmpty()
     }
 
@@ -266,17 +289,22 @@ class HDFilmCehennemi : NeonMainAPI() {
         val page = normalize(url)
         val doc = document(page, "$mainUrl/", 12_000L)
             ?: throw ErrorLoadingException("$name içerik sayfası yüklenemedi.")
-        val h1 = doc.selectFirst("h1") ?: throw ErrorLoadingException("$name başlığı bulunamadı.")
-        val title = h1.ownText().trim().removeSuffix(" izle").trim()
-            .ifBlank { h1.text().trim().removeSuffix(" izle").trim() }.ifBlank { doc.title() }
+        val h1 = doc.selectFirst("h1.section-title, h1")
+        val title = (
+            h1?.ownText()?.trim()?.removeSuffix(" izle")?.trim()
+                ?.ifBlank { h1.text().trim().removeSuffix(" izle").trim() }
+                ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.trim()
+                ?: doc.title()
+            ).removeSuffix(" izle").trim()
+        if (title.isBlank()) throw ErrorLoadingException("$name başlığı bulunamadı.")
         val poster = detailPoster(doc, page)
         val backdrop = doc.selectFirst("img[src*='/images/list/cover/'], img[data-src*='/images/list/cover/']")
             ?.let { image(it, page) }
         val plot = neonPlot(doc)
         val tags = doc.select("a[href*='/kategori/'], a[href*='/category/']")
             .map { it.text().trim() }.filter { it.isNotBlank() }.distinct()
-        val year = h1.selectFirst("small")?.text()?.trim('(', ')')?.trim()?.toIntOrNull()
-            ?: Regex("""\((\d{4})\)""").find(h1.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val year = h1?.selectFirst("small")?.text()?.trim('(', ')')?.trim()?.toIntOrNull()
+            ?: Regex("""\((\d{4})\)""").find(h1?.text().orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: neonExtractYear(doc.text())
         val score = doc.selectFirst("span.imdb, div.rating, [class*=imdb]")
             ?.text()?.trim()?.takeIf { it.isNotBlank() }?.let { Score.from10(it) }
