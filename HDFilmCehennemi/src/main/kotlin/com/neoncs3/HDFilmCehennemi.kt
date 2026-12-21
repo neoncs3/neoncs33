@@ -378,7 +378,7 @@ class HDFilmCehennemi : NeonMainAPI() {
 
         if (isSeries) {
             val episodes = parseEpisodes(document, poster)
-            return newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
+            val response = newTvSeriesLoadResponse(title, url, TvType.TvSeries, episodes) {
                 posterUrl = poster
                 plot = description
                 this.year = year
@@ -386,9 +386,10 @@ class HDFilmCehennemi : NeonMainAPI() {
                 this.score = Score.from10(rating ?: "")
                 if (actors.isNotEmpty()) addActors(actors)
             }
+            return neonEnrichResponse(response, document, url)
         }
 
-        return newMovieLoadResponse(title, url, TvType.Movie, url) {
+        val response = newMovieLoadResponse(title, url, TvType.Movie, url) {
             posterUrl = poster
             plot = description
             this.year = year
@@ -396,6 +397,7 @@ class HDFilmCehennemi : NeonMainAPI() {
             this.score = Score.from10(rating ?: "")
             if (actors.isNotEmpty()) addActors(actors)
         }
+        return neonEnrichResponse(response, document, url)
     }
 
     private fun extractSingleQuotedArgument(source: String, marker: String): String? {
@@ -761,6 +763,22 @@ class HDFilmCehennemi : NeonMainAPI() {
                     }.getOrDefault(false)
                     found = found || resolved
                 }
+                if (!found) {
+                    val commonResolved = runCatching {
+                        neonResolveLinkCandidates(
+                            candidates = listOf(pageUrl),
+                            sourceName = name,
+                            subtitleCallback = subtitleCallback,
+                            callback = { link ->
+                                found = true
+                                callback(link)
+                            },
+                            maxDepth = 2,
+                            referer = pageUrl
+                        )
+                    }.getOrDefault(false)
+                    found = found || commonResolved
+                }
                 continue
             }
 
@@ -817,6 +835,23 @@ class HDFilmCehennemi : NeonMainAPI() {
                     }.getOrDefault(false)
                     found = found || resolved
                 }
+            }
+
+            if (!found) {
+                val commonResolved = runCatching {
+                    neonResolveLinkCandidates(
+                        candidates = listOf(pageUrl),
+                        sourceName = name,
+                        subtitleCallback = subtitleCallback,
+                        callback = { link ->
+                            found = true
+                            callback(link)
+                        },
+                        maxDepth = 2,
+                        referer = pageUrl
+                    )
+                }.getOrDefault(false)
+                found = found || commonResolved
             }
         }
 
