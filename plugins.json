@@ -86,10 +86,10 @@
     },
     {
         "iconUrl": "https://www.hdfilmcehennemi2.biz/favicon.ico",
-        "fileHash": "sha256-e2b3ea468b66c7467eb0a4120c8badf580b56b83ea3dd5106d1b895649952abf",
+        "fileHash": "sha256-775ecf3efb9e3f2527b67755d9d92358afefe83b667142880b3a463190fb215a",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 72229,
+        "fileSize": 72219,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -99,7 +99,7 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 6,
+        "version": 7,
         "internalName": "HDFilmCehennemi",
         "description": "HDFilmCehennemi film, dizi ve seri koleksiyonlar\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/HDFilmCehennemi.cs3",
