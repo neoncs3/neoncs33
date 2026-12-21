@@ -1,14 +1,14 @@
 # 🟡 HDFilmCehennemi
 
-Kodda kayıtlı domain: -
+Kodda kayıtlı domain: https://www.hdfilmcehennemi2.biz
 
-Son HTTP URL: -
+Son HTTP URL: https://www.hdfilmcehennemi2.biz
 
-HTTP: ❌ 
+HTTP: ✅ 200
 
 Anti-bot engeli: hayır
 
-Sayfa başlığı: -
+Sayfa başlığı: hdfilmcehennemi2 | Türkçe Dublaj Full HD Kalite Film izle
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
@@ -16,15 +16,13 @@ Not: Bu rapor kaynak kodunun yapısını ve site HTTP erişimini ölçer; gerçe
 
 ## Pipeline
 
-- Search: ❌
-- Load: ❌
-- LoadLinks: ❌
+- Search: ✅
+- Load: ✅
+- LoadLinks: ✅
 - Metadata: ❌
 - Video resolver: ❌
 - Subtitles: ❌
 - Cache/fallback: ❌
-- TMDB playback yasağı: ❌
+- TMDB playback yasağı: ✅
 
-Kaynak: -
-
-Hata: NeonMainAPI provider source bulunamadı
+Kaynak: HDFilmCehennemi/src/main/kotlin/com/neoncs3/HDFilmCehennemi.kt
