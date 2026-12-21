@@ -20,7 +20,7 @@ import java.util.Locale
  * Uses regular HTTP requests and the repository's shared resolver.
  */
 class HDFilmCehennemi : NeonMainAPI() {
-    override var mainUrl = "https://www.hdfilmcehennemi.ws"
+    override var mainUrl = "https://www.hdfilmcehennemi.is"
     override var name = "HDFilmCehennemi"
     override var lang = "tr"
     override val hasMainPage = true
@@ -206,7 +206,7 @@ class HDFilmCehennemi : NeonMainAPI() {
     private fun contentLink(rawUrl: String): Boolean {
         val uri = runCatching { URI(rawUrl) }.getOrNull() ?: return false
         val host = uri.host.orEmpty().lowercase(Locale.ROOT)
-        if (!host.endsWith("hdfilmcehennemi.ws")) return false
+        if (host != "www.hdfilmcehennemi.is" && host != "hdfilmcehennemi.is") return false
         val segments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
         if (segments.isEmpty()) return false
         val blocked = setOf(
