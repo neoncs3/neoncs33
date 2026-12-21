@@ -180,54 +180,108 @@ class HDFilmCehennemi : NeonMainAPI() {
     }
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.length < 2) return emptyList()
+
+        val encoded = URLEncoder.encode(normalizedQuery, "UTF-8")
         val searchUrl = "$mainUrl/api/search?q=$encoded"
         val searchHeaders = pageHeaders() + mapOf(
             "X-Requested-With" to "XMLHttpRequest",
-            "Accept" to "application/json"
+            "Accept" to "application/json, text/plain, */*"
         )
-        val postText = runCatching {
-            app.post(searchUrl, headers = searchHeaders, referer = "$mainUrl/").text
-        }.getOrNull().orEmpty()
-        val getText = if (postText.isBlank()) runCatching {
-            app.get(searchUrl, headers = searchHeaders, referer = "$mainUrl/").text
-        }.getOrNull().orEmpty() else ""
-        val responseText = postText.ifBlank { getText }
-        val root = runCatching { JSONObject(responseText) }.getOrNull() ?: return emptyList()
-        val rows = root.optJSONArray("data")
-            ?: root.optJSONArray("result")
+
+        // The site's working web/Nuvio search endpoint is GET. A POST can return
+        // a non-empty error page, so do not treat that response as a search result.
+        val responseText = runCatching {
+            app.get(
+                searchUrl,
+                headers = searchHeaders,
+                referer = "$mainUrl/",
+                timeout = 15_000L
+            ).text
+        }.getOrElse {
+            return emptyList()
+        }
+
+        val root = runCatching { JSONObject(responseText) }.getOrNull()
+            ?: return emptyList()
+
+        fun arrayFrom(value: Any?): JSONArray? {
+            return when (value) {
+                is JSONArray -> value
+                is JSONObject -> value.optJSONArray("data")
+                    ?: value.optJSONArray("results")
+                    ?: value.optJSONArray("items")
+                is String -> {
+                    val raw = value.trim()
+                    runCatching { JSONArray(raw) }.getOrNull()
+                        ?: runCatching {
+                            val nested = JSONObject(raw)
+                            nested.optJSONArray("data")
+                                ?: nested.optJSONArray("results")
+                                ?: nested.optJSONArray("items")
+                        }.getOrNull()
+                }
+                else -> null
+            }
+        }
+
+        val rows = arrayFrom(root.opt("data"))
+            ?: arrayFrom(root.opt("result"))
             ?: root.optJSONArray("results")
+            ?: root.optJSONArray("items")
             ?: return emptyList()
 
         val results = ArrayList<SearchResponse>()
         for (index in 0 until rows.length()) {
             val row = rows.optJSONObject(index) ?: continue
-            val title = firstNonBlank(row.optString("title"), row.optString("name")) ?: continue
-            val slug = firstNonBlank(row.optString("slug"), row.optString("url")) ?: continue
+            val title = firstNonBlank(
+                row.optString("title"),
+                row.optString("name"),
+                row.optString("original_title")
+            ) ?: continue
+            val slug = firstNonBlank(
+                row.optString("slug"),
+                row.optString("url"),
+                row.optString("link")
+            ) ?: continue
             val href = absoluteUrl(slug) ?: continue
+
             val contentType = firstNonBlank(
                 row.optString("contentableType"),
+                row.optString("contentable_type"),
                 row.optString("type"),
                 row.optString("media_type")
             ).orEmpty()
 
-            // Search API identifies TV entries explicitly. Do not infer them
-            // from a generic category URL such as /dizi-izle/.
-            val isSeries = contentType.contains("series", true) ||
-                contentType.contains("tv", true) ||
+            // Current API returns TVSeries for series and ordinary film records
+            // for movies. URL path is the fallback for older search responses.
+            val normalizedType = contentType.lowercase()
+            val isSeries = normalizedType.contains("series") ||
+                normalizedType == "tv" ||
+                normalizedType == "dizi" ||
                 slug.trimStart('/').startsWith("dizi/", true) ||
                 href.contains("/dizi/", true)
 
             val poster = absoluteUrl(
                 firstNonBlank(
                     row.optString("posterUrl"),
+                    row.optString("poster_url"),
                     row.optString("poster"),
-                    row.optString("image")
+                    row.optString("image"),
+                    row.optString("cover")
                 )
             )
-            val year = firstNonBlank(row.optString("releaseYear"), row.optString("year"))
-                ?.toIntOrNull()
-            val rating = firstNonBlank(row.optString("imdbRating"), row.optString("rating"))
+            val year = firstNonBlank(
+                row.optString("releaseYear"),
+                row.optString("release_year"),
+                row.optString("year")
+            )?.take(4)?.toIntOrNull()
+            val rating = firstNonBlank(
+                row.optString("imdbRating"),
+                row.optString("imdb_rating"),
+                row.optString("rating")
+            )
 
             val result = if (isSeries) {
                 newTvSeriesSearchResponse(title, href, TvType.TvSeries) {
