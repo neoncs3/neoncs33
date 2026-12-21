@@ -85,11 +85,11 @@
         "name": "DiziCaN"
     },
     {
-        "iconUrl": "https://www.hdfilmcehennemi.land/favicon.ico",
-        "fileHash": "sha256-8d9ca5dce39d6cdb3b39f1ba8b3fc6a3051d03ab1f7468111526475a6bd9eff7",
+        "iconUrl": "https://www.hdfilmcehennemi2.biz/favicon.ico",
+        "fileHash": "sha256-e2b3ea468b66c7467eb0a4120c8badf580b56b83ea3dd5106d1b895649952abf",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 58108,
+        "fileSize": 72229,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -99,9 +99,9 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 5,
+        "version": 6,
         "internalName": "HDFilmCehennemi",
-        "description": "HDFilmCehennemi .land film ve dizi sa\u011flay\u0131c\u0131s\u0131",
+        "description": "HDFilmCehennemi film, dizi ve seri koleksiyonlar\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/HDFilmCehennemi.cs3",
         "name": "HDFilmCehennemi"
     },
