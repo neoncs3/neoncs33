@@ -198,22 +198,40 @@ class HDFilmCehennemi : NeonMainAPI() {
         return html?.takeIf { it.isNotBlank() && it != "null" } ?: raw
     }
 
+    // Fast catalogue request: do not run the Cloudflare retry interceptor here.
+    // The retry can perform a second network exchange and made multi-row homepages stall.
+    private suspend fun fastText(
+        url: String,
+        referer: String = "$mainUrl/",
+        timeout: Long = 6_000L,
+        extra: Map<String, String> = emptyMap()
+    ): String? = runCatching {
+        app.get(
+            normalize(url, referer),
+            headers = headers + mapOf("Referer" to referer) + extra,
+            referer = referer,
+            timeout = timeout,
+            allowRedirects = true
+        ).takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
         val path = request.data.removePrefix("$mainUrl/").trim('/')
-        val endpoint = "$mainUrl/load/page/$page/$path/"
-        val raw = text(
-            endpoint, "$mainUrl/", 10_000L,
+        // Use a single request per row. The homepage keeps its JSON endpoint;
+        // genre rows read the actual /tur/... HTML page with its poster links.
+        val endpoint = if (path == "home" || page > 1) {
+            "$mainUrl/load/page/$page/$path/"
+        } else {
+            "$mainUrl/$path/"
+        }
+        val raw = fastText(
+            endpoint, "$mainUrl/", 6_000L,
             mapOf("X-Requested-With" to "fetch", "Accept" to "application/json, text/html, */*")
         )
 
-        var items = cards(Jsoup.parse(htmlPayload(raw), endpoint))
-        if (items.isEmpty()) {
-            // Some current genre pages return HTML directly rather than the older JSON wrapper.
-            val fallbackUrl = if (path == "home") "$mainUrl/" else "$mainUrl/$path/"
-            val fallback = document(fallbackUrl, "$mainUrl/", 12_000L)
-                ?: text(fallbackUrl, "$mainUrl/", 12_000L)?.let { Jsoup.parse(it, fallbackUrl) }
-            if (fallback != null) items = cards(fallback)
-        }
+        val payload = htmlPayload(raw)
+        val base = if (payload == raw) endpoint else mainUrl
+        val items = if (payload.isBlank()) emptyList() else cards(Jsoup.parse(payload, base))
         return newHomePageResponse(request.name, items, items.isNotEmpty())
     }
 
