@@ -403,6 +403,21 @@ class NeonPlaybackSmokeTest {
             apiName = "Shortizle",
         ),
         Target(
+            name = "HDFilmCehennemi • .land katalog afiş testi",
+            queries = listOf("In the Grey", "Unaccustomed Earth"),
+            pluginInternalName = "HDFilmCehennemi",
+            apiName = "HDFilmCehennemi",
+            catalogPosterOnly = true,
+        ),
+        Target(
+            name = "HDFilmCehennemi • SetPlay gerçek oynatma",
+            queries = emptyList(),
+            directUrls = listOf("https://www.hdfilmcehennemi.land/film/in-the-grey-2026-izle/"),
+            pluginInternalName = "HDFilmCehennemi",
+            directOnly = true,
+            apiName = "HDFilmCehennemi",
+        ),
+        Target(
             name = "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
             queries = emptyList(),
             // Use a normal provider result URL plus the exact episode data payload.
