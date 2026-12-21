@@ -514,10 +514,10 @@ class HDFilmCehennemi : NeonMainAPI() {
         var url = absoluteUrl(streamUrl, playerOrigin(playerUrl)) ?: return
         val path = url.substringBefore('?').substringBefore('#')
         val isMp4 = path.endsWith(".mp4", true)
-        val isHls = forceHls || path.endsWith(".m3u8", true) ||
+        val isHls = !isMp4 && (forceHls || path.endsWith(".m3u8", true) ||
             path.endsWith(".txt", true) || url.contains("master.txt", true) ||
-            url.contains("manifest", true)
-        if (isHls && !url.contains('#')) {
+            url.contains("manifest", true))
+        if (isHls && !path.endsWith(".m3u8", true) && !url.contains('#')) {
             url += "#.m3u8"
         }
         val type = if (isHls && !isMp4) {
