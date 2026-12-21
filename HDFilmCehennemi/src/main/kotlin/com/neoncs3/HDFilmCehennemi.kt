@@ -214,7 +214,7 @@ class HDFilmCehennemi : MainAPI() {
             hash = hash xor (byte.toInt() and 0xFF)
             hash *= 16777619
         }
-        return Integer.toUnsignedString(hash)
+        return Integer.toUnsignedString(hash, 16)
     }
 
     private fun generateXSp(sp: String, spT: Long): String {
@@ -384,6 +384,7 @@ class HDFilmCehennemi : MainAPI() {
                 referer = fastplayUrl
                 headers = mapOf(
                     "X-Sp" to xSp,
+                    "Origin" to "https://fastplay.mom",
                     "Referer" to fastplayUrl,
                     "User-Agent" to browserHeaders["User-Agent"].orEmpty()
                 )
