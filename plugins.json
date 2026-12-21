@@ -85,11 +85,11 @@
         "name": "DiziCaN"
     },
     {
-        "iconUrl": "https://www.hdfilmcehennemi.is/favicon.ico",
-        "fileHash": "sha256-c4ebc5dc6ba9e768a5de5fbd0443576acc42d35ae2aaa5283d04e407da785787",
+        "iconUrl": "https://www.hdfilmcehennemi.land/favicon.ico",
+        "fileHash": "sha256-b7a7357dbe66e3425f66b8a7d58fa689cc9633c76e2f4ea58de6a91454ce6172",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 87352,
+        "fileSize": 58176,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -99,9 +99,9 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 3,
+        "version": 4,
         "internalName": "HDFilmCehennemi",
-        "description": "HDFilmCehennemi film ve dizi sa\u011flay\u0131c\u0131s\u0131",
+        "description": "HDFilmCehennemi .land film ve dizi sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/HDFilmCehennemi.cs3",
         "name": "HDFilmCehennemi"
     },
