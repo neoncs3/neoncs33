@@ -586,7 +586,7 @@ class HDFilmCehennemi : NeonMainAPI() {
         return result.map { it.key to it.value }
     }
 
-    private fun emit(
+    private suspend fun emit(
         raw: String,
         referer: String,
         sourceLabel: String,
