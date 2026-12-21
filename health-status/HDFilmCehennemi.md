@@ -1,4 +1,4 @@
-# 🟡 HDFilmCehennemi
+# 🟢 HDFilmCehennemi
 
 Kodda kayıtlı domain: https://www.hdfilmcehennemi2.biz
 
@@ -19,10 +19,10 @@ Not: Bu rapor kaynak kodunun yapısını ve site HTTP erişimini ölçer; gerçe
 - Search: ✅
 - Load: ✅
 - LoadLinks: ✅
-- Metadata: ❌
-- Video resolver: ❌
-- Subtitles: ❌
-- Cache/fallback: ❌
+- Metadata: ✅
+- Video resolver: ✅
+- Subtitles: ✅
+- Cache/fallback: ✅
 - TMDB playback yasağı: ✅
 
 Kaynak: HDFilmCehennemi/src/main/kotlin/com/neoncs3/HDFilmCehennemi.kt
