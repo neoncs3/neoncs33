@@ -338,7 +338,7 @@ class HDFilmCehennemi : NeonMainAPI() {
                     val anchor = fragment.selectFirst("a.search-result[href]") ?: continue
                     val url = normalize(anchor.attr("href"))
                     val title = fragment.selectFirst(".search-result-content .title, h4.title")
-                        ?.text()?.trim()?.takeIf { it.isNotBlank() } ?: cardTitle(anchor)
+                        ?.text()?.trim()?.takeIf { it.isNotBlank() } ?: cardTitle(anchor, ancestorCards(anchor), url)
                     if (url.isBlank() || title.isBlank()) continue
                     val img = fragment.selectFirst("img")
                     val poster = img?.let { image(it, mainUrl) }
