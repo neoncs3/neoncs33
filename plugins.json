@@ -86,10 +86,10 @@
     },
     {
         "iconUrl": "https://www.hdfilmcehennemi.land/favicon.ico",
-        "fileHash": "sha256-d6766354c176a38d39fa53133bed3314875afc49ee2ac684fe512b80afab6b19",
+        "fileHash": "sha256-8d9ca5dce39d6cdb3b39f1ba8b3fc6a3051d03ab1f7468111526475a6bd9eff7",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 58161,
+        "fileSize": 58108,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -99,7 +99,7 @@
             "Movie",
             "TvSeries"
         ],
-        "version": 4,
+        "version": 5,
         "internalName": "HDFilmCehennemi",
         "description": "HDFilmCehennemi .land film ve dizi sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/HDFilmCehennemi.cs3",
