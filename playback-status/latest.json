@@ -1,7 +1,25 @@
 {
-  "results": [],
+  "results": [
+    {
+      "provider": "Shortizle • Aksiyon afiş testi",
+      "status": "FAIL",
+      "query": null,
+      "item": null,
+      "links": 0,
+      "positionMs": 0,
+      "error": "Aksiyon kategorisi boş döndü."
+    },
+    {
+      "provider": "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
+      "status": "FAIL",
+      "query": null,
+      "item": "Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma",
+      "links": 0,
+      "positionMs": 0,
+      "error": "loadLinks=false. Aday denemeleri: doğrudan: Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma -> bağlantı yok (loadLinks=false)"
+    }
+  ],
   "pass": 0,
   "blocked": 0,
-  "fail": 1,
-  "error": "Playback raporu alınamadı ve logcat içinde NEON_PLAYBACK sonucu bulunamadı"
+  "fail": 2
 }
