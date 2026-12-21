@@ -504,7 +504,7 @@ class HDFilmCehennemi : NeonMainAPI() {
         )
     }
 
-    private fun createStreamLink(
+    private suspend fun createStreamLink(
         streamUrl: String,
         playerUrl: String,
         serviceName: String,
