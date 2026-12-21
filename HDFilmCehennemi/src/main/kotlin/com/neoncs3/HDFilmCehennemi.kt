@@ -31,7 +31,7 @@ class HDFilmCehennemi : MainAPI() {
         "$mainUrl/dizi/" to "Diziler",
         "$mainUrl/bolum/" to "Yeni Bölümler",
         "$mainUrl/populer-izle/" to "Popüler",
-        "$mainUrl/imdb-en-iyiler-izle/" to "IMDb En İyiler"
+        "$mainUrl/boxset-izle/" to "Seriler"
     )
 
     private val browserHeaders = mapOf(
