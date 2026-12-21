@@ -27,13 +27,15 @@ class HDFilmCehennemi : NeonMainAPI() {
     override val supportedTypes = setOf(TvType.Movie, TvType.TvSeries)
 
     override val mainPage = mainPageOf(
-        "$mainUrl/" to "Yeni Eklenenler",
-        "$mainUrl/filmler/" to "Filmler",
+        "$mainUrl/" to "Yeni Eklenenler",        
         "$mainUrl/dizi-izle/" to "Diziler",
-        "$mainUrl/seri-filmler/" to "Seri Filmler",
-        "$mainUrl/tur/aksiyon-filmleri-izle/" to "Aksiyon",
+        "$mainUrl/kategori/tavsiye-filmleri-izle/" to "Tavsiye Filmler",
+        "$mainUrl/tur/komedi-filmleri/" to "Komedi",
         "$mainUrl/tur/bilim-kurgu-filmleri-izle/" to "Bilim Kurgu",
+        "$mainUrl/tur/fantastik-filmleri/" to "Fantastik",
+        "$mainUrl/tur/romantik-filmler/" to "Romantik",
         "$mainUrl/tur/korku-filmleri/" to "Korku"
+        "$mainUrl/tur/gerilim-filmleri/" to "Gerilim"
     )
 
     private val browserHeaders = mapOf(
