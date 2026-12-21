@@ -20,12 +20,12 @@
     },
     {
       "provider": "HDFilmCehennemi • Seri Filmler ayrı afiş testi",
-      "status": "PASS",
+      "status": "FAIL",
       "query": null,
-      "item": "Seri Filmler",
-      "links": 25,
+      "item": null,
+      "links": 0,
       "positionMs": 0,
-      "error": null
+      "error": "Seri Filmler ana sayfa kategorisi bulunamadı."
     },
     {
       "provider": "HDFilmCehennemi • Dizi türü ve bölüm listesi",
@@ -42,7 +42,7 @@
       "query": null,
       "item": "HDFilmCehennemi • Matrix film gerçek oynatma",
       "links": 2,
-      "positionMs": 3231,
+      "positionMs": 3095,
       "error": null
     },
     {
@@ -51,7 +51,7 @@
       "query": null,
       "item": "HDFilmCehennemi • Dexter S2E8 gerçek oynatma",
       "links": 1,
-      "positionMs": 3053,
+      "positionMs": 2987,
       "error": null
     },
     {
@@ -64,7 +64,7 @@
       "error": "loadLinks=false. Aday denemeleri: doğrudan: Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma -> bağlantı yok (loadLinks=false)"
     }
   ],
-  "pass": 5,
+  "pass": 4,
   "blocked": 0,
-  "fail": 2
+  "fail": 3
 }
