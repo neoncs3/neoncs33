@@ -66,7 +66,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://dizimag.best",
-        "bytes": 5308,
+        "bytes": 5508,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -98,7 +98,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://www.hdfilmdiziizle.com",
-        "bytes": 5277,
+        "bytes": 5474,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -140,7 +140,7 @@
         "anti_bot_blocked": false,
         "status_code": 200,
         "final_url": "https://tvdiziler.tv",
-        "bytes": 81937,
+        "bytes": 81927,
         "title": "Dizi izle, Yerli ve Full HD Diziler, Dizi Seyret | TvDiziler.tv",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -321,7 +321,7 @@
         "anti_bot_blocked": false,
         "status_code": 200,
         "final_url": "https://dramadizilerim1.com",
-        "bytes": 173861,
+        "bytes": 173280,
         "title": "Drama Dizilerim — Türkçe Dublaj &amp; Altyazılı Drama Dizileri İzle",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -370,32 +370,16 @@
     },
     {
       "provider": "HDFilmCehennemi",
-      "status": "red",
-      "domain": "https://www.hdfilmcehennemi.is",
-      "configured_domain": "https://www.hdfilmcehennemi.is",
-      "live_domain": "https://www.hdfilmcehennemi.is",
+      "status": "yellow",
+      "domain": "",
+      "configured_domain": "",
+      "live_domain": "",
       "live": {
         "ok": false,
         "anti_bot_blocked": false,
-        "status_code": 451,
-        "final_url": "https://www.hdfilmcehennemi.is",
-        "bytes": 1714,
-        "title": "451 - Yasal Nedenlerle Erisime Kapali",
-        "media_hints": 0,
-        "iframe_hints": 0,
-        "error": null
+        "error": "NeonMainAPI provider source bulunamadı"
       },
-      "pipelines": {
-        "load": true,
-        "search": true,
-        "loadLinks": true,
-        "metadata": true,
-        "video": true,
-        "subtitles": true,
-        "cache": true,
-        "tmdb_playback_forbidden": true
-      },
-      "source": "HDFilmCehennemi/src/main/kotlin/com/neoncs3/HDFilmCehennemi.kt"
+      "pipelines": {}
     },
     {
       "provider": "InatBox",
@@ -505,7 +489,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://shortizle.com",
-        "bytes": 5309,
+        "bytes": 5512,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -589,7 +573,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://webdramaturkey2.com",
-        "bytes": 5323,
+        "bytes": 5523,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -622,6 +606,6 @@
     }
   ],
   "green": 7,
-  "yellow": 21,
-  "red": 1
+  "yellow": 22,
+  "red": 0
 }

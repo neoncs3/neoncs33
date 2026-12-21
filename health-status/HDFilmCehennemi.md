@@ -1,14 +1,14 @@
-# 🔴 HDFilmCehennemi
+# 🟡 HDFilmCehennemi
 
-Kodda kayıtlı domain: https://www.hdfilmcehennemi.is
+Kodda kayıtlı domain: -
 
-Son HTTP URL: https://www.hdfilmcehennemi.is
+Son HTTP URL: -
 
-HTTP: ❌ 451
+HTTP: ❌ 
 
 Anti-bot engeli: hayır
 
-Sayfa başlığı: 451 - Yasal Nedenlerle Erisime Kapali
+Sayfa başlığı: -
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
@@ -16,13 +16,15 @@ Not: Bu rapor kaynak kodunun yapısını ve site HTTP erişimini ölçer; gerçe
 
 ## Pipeline
 
-- Search: ✅
-- Load: ✅
-- LoadLinks: ✅
-- Metadata: ✅
-- Video resolver: ✅
-- Subtitles: ✅
-- Cache/fallback: ✅
-- TMDB playback yasağı: ✅
+- Search: ❌
+- Load: ❌
+- LoadLinks: ❌
+- Metadata: ❌
+- Video resolver: ❌
+- Subtitles: ❌
+- Cache/fallback: ❌
+- TMDB playback yasağı: ❌
 
-Kaynak: HDFilmCehennemi/src/main/kotlin/com/neoncs3/HDFilmCehennemi.kt
+Kaynak: -
+
+Hata: NeonMainAPI provider source bulunamadı
