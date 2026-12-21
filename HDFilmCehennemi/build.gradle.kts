@@ -1,5 +1,5 @@
 // NeonCS3 provider module metadata.
-version = 6
+version = 7
 cloudstream {
     description = "HDFilmCehennemi film, dizi ve seri koleksiyonları"
     authors = listOf("neoncs3")
