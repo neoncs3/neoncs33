@@ -294,10 +294,10 @@
     },
     {
         "iconUrl": "https://dramadizilerim1.com/favicon.ico",
-        "fileHash": "sha256-821ead33a6841a6f3390fa6a9633a724832f646b812ad111d467dd5efb618702",
+        "fileHash": "sha256-689d00cda6335ca3ca12a203b64595e39fa0733d06cf0799505fa25baa615a11",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 72023,
+        "fileSize": 72243,
         "status": 1,
         "language": "tr",
         "authors": [
@@ -307,7 +307,7 @@
             "TvSeries",
             "AsianDrama"
         ],
-        "version": 5,
+        "version": 7,
         "internalName": "Dramadizilerim",
         "description": "Drama Dizilerim k\u0131sa dizi, T\u00fcrk\u00e7e dublaj ve altyaz\u0131l\u0131 drama ar\u015fivi",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/Dramadizilerim.cs3",
