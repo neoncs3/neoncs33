@@ -38,8 +38,8 @@ class Dramadizilerim : NeonMainAPI() {
     )
 
     private val rows = listOf(
-        "Son Eklenen" to "/diziler?page=SAYFA",
-        "Popüler" to "/drama-izle?page=SAYFA",
+        "Son Eklenen" to "/diziler?sort=latest&page=SAYFA",
+        "Popüler" to "/populer?page=SAYFA",
         "Türkçe Dublaj" to "/turkce-dublaj-drama?page=SAYFA",
         "DramaBox" to "/p/dramabox?page=SAYFA",
         "ReelShort" to "/p/reelshort?page=SAYFA",
@@ -77,8 +77,8 @@ class Dramadizilerim : NeonMainAPI() {
                 ).document
             }.getOrNull() ?: continue
 
-            parseCards(document).forEach { item ->
-                found[item.url] = item.toSearchResponse(this, mainUrl)
+            parseCards(document, mainUrl + path).forEach { item ->
+                found[item.url] = item.toSearchResponse(this)
             }
             if (found.isNotEmpty()) break
         }
@@ -94,7 +94,7 @@ class Dramadizilerim : NeonMainAPI() {
         val url = request.data.replace("SAYFA", page.toString()).replace("{page}", page.toString())
         val doc = app.get(url, headers = browserHeaders).document
 
-        val results = parseCards(doc).map { it.toSearchResponse(this, mainUrl) }
+        val results = parseCards(doc, url).map { it.toSearchResponse(this) }
         val hasNext = hasNextPage(doc, page)
 
         return newHomePageResponse(request.name, results, hasNext)
@@ -149,8 +149,8 @@ class Dramadizilerim : NeonMainAPI() {
             ?.groupValues?.getOrNull(1)
             ?.replace(',', '.')?.toDoubleOrNull()
 
-        val recommendations = parseCards(doc)
-            .map { it.toSearchResponse(this, mainUrl) }
+        val recommendations = parseCards(doc, pageUrl)
+            .map { it.toSearchResponse(this) }
             .filter { it.url != pageUrl && !it.posterUrl.isNullOrBlank() }
             .distinctBy { it.url }
             .take(12)
@@ -396,23 +396,24 @@ class Dramadizilerim : NeonMainAPI() {
         val title: String,
         val url: String,
         val poster: String?,
+        val referer: String,
         val type: TvType = TvType.TvSeries
     ) {
-        fun toSearchResponse(api: MainAPI, baseUrl: String): SearchResponse {
+        fun toSearchResponse(api: MainAPI): SearchResponse {
             return when (type) {
                 TvType.Movie -> api.newMovieSearchResponse(title, url, TvType.Movie) {
                     posterUrl = poster
-                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to "$baseUrl/")
+                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to referer)
                 }
                 else -> api.newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
                     posterUrl = poster
-                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to "$baseUrl/")
+                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to referer)
                 }
             }
         }
     }
 
-    private fun parseCards(doc: org.jsoup.nodes.Document): List<CardItem> {
+    private fun parseCards(doc: org.jsoup.nodes.Document, pageReferer: String): List<CardItem> {
         val out = LinkedHashMap<String, CardItem>()
 
         // Sitenin kendi çalışan eklentisindeki kart türleri + güncel /dizi/ bağlantıları.
@@ -441,14 +442,12 @@ class Dramadizilerim : NeonMainAPI() {
                 // Bazı kategoriler gerçek posteri src yerine data-src/data-lazy-src
                 // alanında veya kartın CSS arka planında tutuyor.
                 val posterRaw = firstNonBlank(
-                    image?.let(::imageUrl),
-                    imageUrl(anchor),
-                    anchor.selectFirst("[style*=background]")?.let(::imageUrl)
+                    posterFromCard(anchor)
                 )
                 val poster = posterRaw?.let { neonNormalizeUrl(it, url) }
                     ?.takeIf { it.startsWith("http") }
 
-                out[url] = CardItem(title, url, poster)
+                out[url] = CardItem(title, url, poster, pageReferer)
             }
 
         return out.values.toList()
@@ -682,58 +681,104 @@ class Dramadizilerim : NeonMainAPI() {
         }.getOrNull()
     }
 
-    private fun imageUrl(image: Element): String? {
-        // Önce gerçek lazy URL alanları; src bazen data:image veya tek piksellik placeholder.
+    private fun posterFromCard(anchor: Element): String? {
+        // Kartların afişleri sayfaya göre farklı lazy-load alanlarında tutulabiliyor.
+        // Bu nedenle img/src dışında picture/source, data-* ve CSS arka planlarını da tara.
+        val nodes = linkedSetOf<Element>()
+        nodes.add(anchor)
+        nodes.addAll(
+            anchor.select(
+                "img, source, picture, video, [style], [data-src], [data-lazy-src], " +
+                    "[data-original], [data-poster], [data-image], [data-thumb], " +
+                    "[data-thumbnail], [data-bg], [data-background], [data-background-image]"
+            )
+        )
+
+        for (node in nodes) {
+            val candidate = imageCandidates(node).firstOrNull() ?: continue
+            return candidate
+        }
+        return null
+    }
+
+    private fun imageCandidates(element: Element): List<String> {
+        val result = linkedSetOf<String>()
         val attributes = listOf(
-            "data-src",
-            "data-lazy-src",
             "data-original",
             "data-original-src",
+            "data-lazy-src",
             "data-lazy",
+            "data-lazyload",
+            "data-src",
+            "data-srcset",
             "data-poster",
             "data-image",
+            "data-image-url",
             "data-thumb",
-            "data-srcset",
+            "data-thumbnail",
+            "data-echo",
+            "data-cfsrc",
+            "data-bg",
+            "data-background",
+            "data-background-image",
+            "data-lazy-bg",
+            "poster",
+            "content",
             "srcset",
             "src"
         )
 
         for (attribute in attributes) {
-            val raw = image.attr(attribute).trim()
+            val raw = element.attr(attribute).trim()
             if (raw.isBlank()) continue
-
-            val candidate = if (attribute.contains("srcset")) {
-                raw.substringBefore(',').trim().substringBefore(' ').trim()
+            if (attribute.contains("srcset")) {
+                // srcset içindeki son aday çoğunlukla en yüksek çözünürlüklü afiştir.
+                raw.split(',').asReversed().forEach { entry ->
+                    result.add(entry.trim().substringBefore(' ').trim())
+                }
             } else {
-                raw
+                result.add(raw)
             }
-            val value = Parser.unescapeEntities(candidate, false)
-                .replace("\\/", "/")
-                .trim()
-                .trim('"', '\'')
-
-            val normalized = value.lowercase(Locale.ROOT)
-            if (value.isBlank() ||
-                normalized.startsWith("data:") ||
-                normalized.startsWith("javascript:") ||
-                normalized == "#" ||
-                normalized == "about:blank" ||
-                normalized.contains("placeholder") ||
-                normalized.contains("no-image") ||
-                normalized.endsWith("/blank.gif")
-            ) continue
-
-            return value
         }
 
-        // Bazı platform kartları <img> yerine CSS background-image kullanıyor.
-        val style = image.attr("style")
-        return Regex("""(?i)background(?:-image)?\s*:\s*url\((?:['"])?([^)'"]+)""")
-            .find(style)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.trim()
-            ?.takeIf { it.isNotBlank() && !it.startsWith("data:", true) }
+        val styles = listOf(element.attr("style"), element.attr("data-style"))
+        val backgroundRegex = Regex("""url\(\s*['"]?([^)'"]+)""")
+        styles.forEach { style ->
+            backgroundRegex.findAll(style).forEach { match ->
+                match.groupValues.getOrNull(1)?.let(result::add)
+            }
+        }
+
+        return result.mapNotNull(::cleanImageCandidate)
+    }
+
+    private fun cleanImageCandidate(raw: String): String? {
+        var value = Parser.unescapeEntities(raw, false)
+            .replace("\\/", "/")
+            .replace("&amp;", "&")
+            .trim()
+            .trim('"', '\'')
+
+        if (value.startsWith("https%3A", true) || value.startsWith("http%3A", true)) {
+            value = runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
+        }
+
+        val normalized = value.lowercase(Locale.ROOT)
+        if (
+            value.isBlank() ||
+            normalized.startsWith("data:") ||
+            normalized.startsWith("javascript:") ||
+            normalized == "#" ||
+            normalized == "about:blank" ||
+            normalized.contains("placeholder") ||
+            normalized.contains("no-image") ||
+            normalized.contains("no_image") ||
+            normalized.contains("default-poster") ||
+            normalized.contains("loading") ||
+            normalized.endsWith("/blank.gif")
+        ) return null
+
+        return value
     }
 
     private fun fixUrl(url: String): String {
