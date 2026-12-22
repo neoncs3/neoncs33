@@ -16,7 +16,7 @@
         ],
         "version": 13,
         "internalName": "AsyaWatch",
-        "description": "AsyaWatch film ve dizi sağlayıcısı",
+        "description": "AsyaWatch film ve dizi sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AsyaWatch.cs3",
         "name": "AsyaWatch"
     },
@@ -38,7 +38,7 @@
         ],
         "version": 14,
         "internalName": "AutoDaddyliveApp",
-        "description": "URL analizinden otomatik oluşturuldu: daddylive.app",
+        "description": "URL analizinden otomatik olu\u015fturuldu: daddylive.app",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AutoDaddyliveApp.cs3",
         "name": "AutoDaddyliveApp"
     },
@@ -58,7 +58,7 @@
         ],
         "version": 16,
         "internalName": "CanliRadyoDinle",
-        "description": "canliradyodinle.fm canlı radyo istasyonları",
+        "description": "canliradyodinle.fm canl\u0131 radyo istasyonlar\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/CanliRadyoDinle.cs3",
         "name": "CanliRadyoDinle"
     },
@@ -80,7 +80,7 @@
         ],
         "version": 18,
         "internalName": "DiziCaN",
-        "description": "DiziCaN — Türkçe altyazılı Asya dizileri ve filmler",
+        "description": "DiziCaN \u2014 T\u00fcrk\u00e7e altyaz\u0131l\u0131 Asya dizileri ve filmler",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/DiziCaN.cs3",
         "name": "DiziCaN"
     },
@@ -101,7 +101,7 @@
         ],
         "version": 7,
         "internalName": "HDFilmCehennemi",
-        "description": "HDFilmCehennemi film, dizi ve seri koleksiyonları",
+        "description": "HDFilmCehennemi film, dizi ve seri koleksiyonlar\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/HDFilmCehennemi.cs3",
         "name": "HDFilmCehennemi"
     },
@@ -124,7 +124,7 @@
         ],
         "version": 31,
         "internalName": "InatBox",
-        "description": "İnatBox cloudstream eklentisidir. Sevdiğiniz yayın platformlarını ve canlı maçları burada bulabilirsiniz.",
+        "description": "\u0130natBox cloudstream eklentisidir. Sevdi\u011finiz yay\u0131n platformlar\u0131n\u0131 ve canl\u0131 ma\u00e7lar\u0131 burada bulabilirsiniz.",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/InatBox.cs3",
         "name": "InatBox"
     },
@@ -144,7 +144,7 @@
         ],
         "version": 2,
         "internalName": "NewTVLive",
-        "description": "NewTV Live — tv.newtane.com canlı yayın sağlayıcısı",
+        "description": "NewTV Live \u2014 tv.newtane.com canl\u0131 yay\u0131n sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/NewTVLive.cs3",
         "name": "NewTVLive"
     },
@@ -164,7 +164,7 @@
         ],
         "version": 19,
         "internalName": "Shortizle",
-        "description": "Shortizle kısa ve mini dizi sağlayıcısı",
+        "description": "Shortizle k\u0131sa ve mini dizi sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/Shortizle.cs3",
         "name": "Shortizle"
     },
@@ -183,7 +183,7 @@
         ],
         "version": 2,
         "internalName": "TheDaddyLive",
-        "description": "DaddyLive 24/7 canlı TV kanalları (thedaddy.li)",
+        "description": "DaddyLive 24/7 canl\u0131 TV kanallar\u0131 (thedaddy.li)",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/TheDaddyLive.cs3",
         "name": "TheDaddyLive"
     },
@@ -202,7 +202,7 @@
         ],
         "version": 50,
         "internalName": "XtreamIPTV",
-        "description": "Xtream Codes IPTV - çoklu hesap profilleri ve canlı TV",
+        "description": "Xtream Codes IPTV - \u00e7oklu hesap profilleri ve canl\u0131 TV",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/XtreamIPTV.cs3",
         "name": "XtreamIPTV"
     }
