@@ -388,7 +388,7 @@ class NeonPlaybackSmokeTest {
         ),
         Target("DiziPal", listOf("Wednesday", "The Last of Us", "Stranger Things")),
         Target("Dizigecesi", listOf("Wednesday", "The Last of Us", "The Boys")),
-        Target("Dramadizilerim", listOf("Squid Game", "Moving", "Hidden Love")),
+        Target("Dramadizilerim", listOf("Genç Mafya Babası", "Eski Sevgilimin Rakibiyle Sahte Aşk", "Hayalet Kralın Dönüşü")),
         Target("FilmModu", listOf("Inception", "Interstellar", "The Batman")),
         Target(
             "JetFilmizle",
