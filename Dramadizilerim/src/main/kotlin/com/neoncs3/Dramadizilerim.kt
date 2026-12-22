@@ -4,6 +4,10 @@ import android.util.Base64
 import com.lagradost.cloudstream3.*
 import com.lagradost.cloudstream3.utils.*
 import org.jsoup.nodes.Element
+import org.jsoup.parser.Parser
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -15,7 +19,7 @@ import javax.crypto.spec.SecretKeySpec
 class Dramadizilerim : NeonMainAPI() {
 
     override var name = "DramaDizilerim"
-    override var mainUrl = "https://dramadizilerim.com"
+    override var mainUrl = "https://dramadizilerim1.com"
     override var lang = "tr"
     override val hasMainPage = true
     override val hasQuickSearch = true
@@ -33,46 +37,57 @@ class Dramadizilerim : NeonMainAPI() {
         "Referer" to "$mainUrl/"
     )
 
-    override val mainPage = mainPageOf(
-        "$mainUrl/dizi?page={page}" to "Son Eklenen Diziler"
+    private val rows = listOf(
+        "Son Eklenen" to "/diziler?page=SAYFA",
+        "Popüler" to "/drama-izle?page=SAYFA",
+        "Türkçe Dublaj" to "/turkce-dublaj-drama?page=SAYFA",
+        "DramaBox" to "/p/dramabox?page=SAYFA",
+        "ReelShort" to "/p/reelshort?page=SAYFA",
+        "ShortMax" to "/p/shortmax?page=SAYFA",
+        "DramaWave" to "/p/dramawave?page=SAYFA",
+        "GoodShort" to "/p/goodshort?page=SAYFA"
     )
+
+    override val mainPage: List<MainPageData>
+        get() = rows.map { row -> MainPageData(row.first, mainUrl + row.second, false) }
 
     // ------------------------------------------------------------------------
     // SEARCH
     // ------------------------------------------------------------------------
 
     override suspend fun search(query: String): List<SearchResponse> {
-        val q = URLEncoder.encode(query.trim(), "UTF-8")
-        if (query.isBlank()) return emptyList()
-
-        val candidates = listOf(
-            "$mainUrl/dizi?search=$q&page=1",
-            "$mainUrl/series?search=$q&page=1",
-            "$mainUrl/dizi?s=$q&page=1"
-        )
+        val normalizedQuery = query.trim()
+        if (normalizedQuery.length < 2) return emptyList()
 
         val found = linkedMapOf<String, SearchResponse>()
+        val searchHeaders = browserHeaders + mapOf(
+            "X-Requested-With" to "XMLHttpRequest",
+            "Accept" to "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8"
+        )
 
-        for (url in candidates) {
-            runCatching {
-                val doc = app.get(url, headers = browserHeaders).document
-                parseCards(doc).forEach { item ->
-                    val normalized = normalizeSearch(item.title)
-                    val wanted = normalizeSearch(query)
-                    if (normalized.contains(wanted) || wanted.contains(normalized)) {
-                        found[item.url] = item.toSearchResponse(this@Dramadizilerim)
-                    }
-                }
+        // Site içi arama aynı katalog sayfasındaki q parametresini kullanıyor.
+        // İkinci rota, ana katalog aramasının geçici olarak cevap vermediği durumlar için.
+        for (path in listOf("/diziler", "/drama-izle")) {
+            val document = runCatching {
+                app.get(
+                    mainUrl + path,
+                    headers = searchHeaders,
+                    params = mapOf("q" to normalizedQuery, "page" to "1"),
+                    timeout = 15_000L
+                ).document
+            }.getOrNull() ?: continue
+
+            parseCards(document).forEach { item ->
+                found[item.url] = item.toSearchResponse(this)
             }
+            if (found.isNotEmpty()) break
         }
 
-        // Bazı kurulumlarda arama parametresi çalışmıyorsa ilgili ilk sayfayı
-        // tekrar kullanmamak için başlık benzerliği olan kayıtları döndürürüz.
-        return neonRelevantSearchResults(found.values, query)
+        return neonRelevantSearchResults(found.values, normalizedQuery)
+            .distinctBy { it.url }
     }
 
-    // ------------------------------------------------------------------------
-    // HOME / MAIN PAGE
+        // HOME / MAIN PAGE
     // ------------------------------------------------------------------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
@@ -90,20 +105,31 @@ class Dramadizilerim : NeonMainAPI() {
     // ------------------------------------------------------------------------
 
     override suspend fun load(url: String): LoadResponse? {
-        val response = app.get(url, headers = browserHeaders + ("Referer" to "$mainUrl/"))
+        val pageUrl = neonNormalizeUrl(url, mainUrl)
+        val response = runCatching {
+            app.get(pageUrl, headers = browserHeaders + mapOf("Referer" to mainUrl + "/"), timeout = 15_000L)
+        }.getOrElse {
+            throw ErrorLoadingException("$name: dizi sayfası yüklenemedi: " + it.javaClass.simpleName)
+        }
         val doc = response.document
 
         val title = cleanTitle(
-            doc.selectFirst("h1")?.text()
-                ?: doc.selectFirst("meta[property=og:title]")?.attr("content")
-                ?: url.substringAfterLast('/').replace('-', ' ')
+            firstNonBlank(
+                doc.selectFirst("h1#series-title")?.text(),
+                doc.selectFirst("h1")?.text(),
+                doc.selectFirst("meta[property=og:title]")?.attr("content"),
+                doc.selectFirst("title")?.text(),
+                pageUrl.substringAfterLast('/').replace('-', ' ')
+            ).orEmpty()
         )
+        if (title.isBlank()) throw ErrorLoadingException("$name: dizi adı okunamadı.")
 
+        val info = infoTable(doc)
         val poster = firstNonBlank(
             doc.selectFirst("meta[property=og:image]")?.attr("content"),
             doc.selectFirst("meta[name=twitter:image]")?.attr("content"),
-            doc.selectFirst("main img, article img, .detail img, .details img")?.let { imageUrl(it) }
-        )?.let { fixUrl(it) }
+            doc.selectFirst("main img, article img, .detail img, .details img")?.let(::imageUrl)
+        )?.let { neonNormalizeUrl(it, pageUrl) } ?: neonPoster(doc, pageUrl)
 
         val plot = firstNonBlank(
             doc.selectFirst("meta[property=og:description]")?.attr("content"),
@@ -111,66 +137,80 @@ class Dramadizilerim : NeonMainAPI() {
             doc.selectFirst(".description, .plot, .summary, #description")?.text()
         )?.trim()
 
-        val year = Regex("\\b(19|20)\\d{2}\\b")
-            .find(doc.text())?.value?.toIntOrNull()
+        val tags = doc.select("a[href^=/kategori/]")
+            .map { it.text().trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty {
+                info["Kategoriler"]?.select("a")?.map { it.text().trim() }?.filter { it.isNotEmpty() }.orEmpty()
+            }
 
-        val imdb = Regex("(?i)IMDb(?:\\s*Puanı)?\\s*[:|]?\\s*(\\d+(?:[.,]\\d+)?)")
-            .find(doc.text())?.groupValues?.getOrNull(1)
+        val scoreValue = Regex("""(?i)(?:IMDb\s*)?(\d+(?:[.,]\d+)?)""")
+            .find(doc.selectFirst("span.wp-imdb")?.text().orEmpty())
+            ?.groupValues?.getOrNull(1)
             ?.replace(',', '.')?.toDoubleOrNull()
 
-        val episodeList = doc.select("a[href*='/izle/']")
-            .mapNotNull { a ->
-                val href = a.attr("href").trim()
-                if (href.isBlank()) return@mapNotNull null
+        val recommendations = parseCards(doc)
+            .map { it.toSearchResponse(this) }
+            .filter { it.url != pageUrl && !it.posterUrl.isNullOrBlank() }
+            .distinctBy { it.url }
+            .take(12)
 
-                val fullUrl = fixUrl(href)
-                val ep = Regex("(?:[?&])e=(\\d+)").find(fullUrl)?.groupValues?.get(1)?.toIntOrNull()
-                    ?: Regex("(?i)\\bBölüm\\s*(\\d+)").find(a.text())?.groupValues?.get(1)?.toIntOrNull()
+        val episodes = doc.select("a[href*=/izle/]")
+            .mapNotNull { anchor ->
+                val href = neonNormalizeUrl(anchor.attr("href"), pageUrl)
+                val query = href.substringAfter('?', "")
+                val season = Regex("""(?:^|&)s=(\d+)""").find(query)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1
+                val number = Regex("""(?:^|&)e=(\d+)""").find(query)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: Regex("""(?i)(\d{1,3})\s*\.?\s*(?:bölüm|bolum)""")
+                        .find(anchor.text())?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: anchor.attr("data-episode-number").toIntOrNull()
+                    ?: anchor.attr("data-episode").toIntOrNull()
                     ?: return@mapNotNull null
 
-                val season = Regex("(?:[?&])s=(\\d+)").find(fullUrl)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-
-                newEpisode(fullUrl) {
-                    this.episode = ep
+                newEpisode(href) {
                     this.season = season
-                    this.name = "Bölüm $ep"
+                    this.episode = number
+                    this.name = "Bölüm " + number
                 }
             }
-            .distinctBy { "${it.season}-${it.episode}-${it.data}" }
+            .distinctBy { it.data }
             .sortedWith(compareBy<Episode> { it.season ?: 1 }.thenBy { it.episode ?: 0 })
 
-        val movieLike = episodeList.isEmpty()
-        if (movieLike) {
-            val response = newMovieLoadResponse(title, url, TvType.Movie, url) {
+        val isMovie = info["Tür"]?.text()?.contains("Film", true) == true ||
+            doc.selectFirst("[data-content-type=movie], a.wp-play") != null
+
+        if (isMovie) {
+            val playUrl = firstNonBlank(
+                doc.selectFirst("a.wp-play")?.attr("href"),
+                doc.selectFirst("a[href*=/izle/]")?.attr("href")
+            )?.let { neonNormalizeUrl(it, pageUrl) } ?: pageUrl
+            val movie = newMovieLoadResponse(title, pageUrl, TvType.Movie, playUrl) {
                 posterUrl = poster
                 this.plot = plot
-                this.year = year
-                score = imdb?.let { Score.from10(it) }
+                this.tags = tags
+                this.score = scoreValue?.let { Score.from10(it) }
+                this.recommendations = recommendations
             }
-            return response
+            return neonEnrichResponse(movie, doc, pageUrl)
         }
 
-        return neonEnrichResponse(
-            newTvSeriesLoadResponse(
-            title,
-            url,
-            TvType.TvSeries,
-            episodeList
-        ) {
+        if (episodes.isEmpty()) {
+            throw ErrorLoadingException("$name: bölüm listesi bulunamadı. Sayfa düzeni değişmiş olabilir.")
+        }
 
+        val series = newTvSeriesLoadResponse(title, pageUrl, TvType.TvSeries, episodes) {
             posterUrl = poster
             this.plot = plot
-            this.year = year
-            score = imdb?.let { Score.from10(it) }
-        
-            },
-            document = doc,
-            baseUrl = url,
-        )
+            this.tags = tags
+            this.score = scoreValue?.let { Score.from10(it) }
+            this.recommendations = recommendations
+        }
+        return neonEnrichResponse(series, doc, pageUrl)
     }
 
-    // ------------------------------------------------------------------------
-    // VIDEO LINKS
+        // VIDEO LINKS
     // ------------------------------------------------------------------------
 
     override suspend fun loadLinks(
@@ -179,141 +219,178 @@ class Dramadizilerim : NeonMainAPI() {
         subtitleCallback: (SubtitleFile) -> Unit,
         callback: (ExtractorLink) -> Unit
     ): Boolean {
-        val episodeUrl = data.trim()
-        if (episodeUrl.isBlank()) return false
+        val pageUrl = neonNormalizeUrl(data.trim(), mainUrl)
+        if (pageUrl.isBlank()) return false
 
-        val episodePage = runCatching {
+        val episodeResponse = runCatching {
             app.get(
-                episodeUrl,
-                headers = browserHeaders + ("Referer" to "$mainUrl/")
+                pageUrl,
+                headers = browserHeaders + mapOf("Referer" to mainUrl + "/"),
+                timeout = 15_000L
             )
         }.getOrNull() ?: return false
 
-        val html = episodePage.text
-        val episodeDoc = episodePage.document
+        val html = episodeResponse.text
+        val episodeDoc = episodeResponse.document
+        val episodeId = episodeDoc.selectFirst("[data-episode-id]")?.attr("data-episode-id")
+            ?.takeIf { it.isNotBlank() }
+            ?: Regex("""(?i)data-episode-id\s*=\s*["']?([a-zA-Z0-9_-]+)""")
+                .find(html)?.groupValues?.getOrNull(1)
+            ?: Regex("""(?i)["']episodeId["']\s*:\s*["']?([a-zA-Z0-9_-]+)""")
+                .find(html)?.groupValues?.getOrNull(1)
 
-        // 1) Önce sayfada doğrudan HLS / MP4 varsa kullan.
-        val directCandidates = linkedSetOf<String>()
-        directCandidates += findMediaUrls(html)
-        directCandidates += episodeDoc.select("video source[src], video[src], source[src]")
-            .mapNotNull { it.attr("src").takeIf(String::isNotBlank) }
-        directCandidates += episodeDoc.select("meta[property=og:video], meta[property=og:video:url]")
-            .mapNotNull { it.attr("content").takeIf(String::isNotBlank) }
-
-        directCandidates.map(::fixUrl).forEach { url ->
-            emitMediaLink(url, episodeUrl, callback)
+        var emitted = false
+        val emit: (ExtractorLink) -> Unit = { link ->
+            emitted = true
+            callback(link)
         }
 
-        // 2) Sayfadaki embed iframe.
-        val iframe = episodeDoc.selectFirst("iframe[src], iframe[data-src]")
-        val iframeUrl = iframe?.let {
-            val src = firstNonBlank(it.attr("src"), it.attr("data-src")) ?: return@let null
-            fixUrl(src)
-        }
-
-        if (!iframeUrl.isNullOrBlank()) {
-            val embedResponse = runCatching {
+        // Version 20 kaynak kodundaki asıl oynatma API'si.
+        if (!episodeId.isNullOrBlank()) {
+            val playbackText = runCatching {
                 app.get(
-                    iframeUrl,
-                    headers = browserHeaders + ("Referer" to episodeUrl)
-                )
+                    "$mainUrl/api/playback",
+                    headers = browserHeaders + mapOf(
+                        "X-Requested-With" to "XMLHttpRequest",
+                        "Accept" to "application/json, text/plain, */*",
+                        "Referer" to pageUrl
+                    ),
+                    referer = pageUrl,
+                    params = mapOf("episodeId" to episodeId),
+                    timeout = 15_000L
+                ).text
             }.getOrNull()
 
-            if (embedResponse != null) {
-                val embedHtml = embedResponse.text
-                val embedDoc = embedResponse.document
+            val root = playbackText?.let { runCatching { JSONObject(it) }.getOrNull() }
+            val playback = root?.optJSONObject("data")
+                ?: root?.optJSONObject("playback")
+                ?: root
 
-                // 2a) Embed statik olarak URL veriyorsa.
-                findMediaUrls(embedHtml).map(::fixUrl).forEach { url ->
-                    emitMediaLink(url, iframeUrl, callback)
+            if (playback != null) {
+                val candidates = linkedMapOf<String, String>()
+                fun addCandidate(label: String, raw: String?) {
+                    val value = raw?.trim().orEmpty()
+                    if (value.isBlank() || value.equals("null", true)) return
+                    val normalized = neonNormalizeUrl(value, mainUrl)
+                    if (normalized.startsWith("http")) candidates.putIfAbsent(normalized, label)
                 }
-                embedDoc.select("video source[src], video[src], source[src]")
-                    .mapNotNull { it.attr("src").takeIf(String::isNotBlank) }
-                    .map(::fixUrl)
-                    .forEach { url ->
-                        emitMediaLink(url, iframeUrl, callback)
-                    }
 
-                // 2b) Embed sorgusundaki subtitle URL'si.
-                parseQuery(iframeUrl)["sub"]?.let { encoded ->
-                    decodeB64Url(encoded)?.takeIf { it.startsWith("http") }?.let { subUrl ->
-                        subtitleCallback(
-                            newSubtitleFile(
-                                "Türkçe",
-                                subUrl
+                addCandidate("Ana", playback.optString("url"))
+                addCandidate("MP4", playback.optString("compatibilityUrl"))
+
+                playback.optJSONArray("fallbackUrls")?.let { fallback ->
+                    for (i in 0 until fallback.length()) {
+                        val item = fallback.opt(i)
+                        when (item) {
+                            is JSONObject -> addCandidate(
+                                "Yedek " + (i + 1),
+                                item.optString("url").ifBlank { item.optString("src") }
                             )
-                        )
-                    }
-                }
-
-                // 2c) Bazı sürümlerde video URL'si ct + iv ile AES olarak taşınıyor.
-                val q = parseQuery(iframeUrl)
-                val ct = q["ct"]
-                val iv = q["iv"]
-                val videoId = q["video_id"] ?: ""
-                val timestamp = q["_t"] ?: ""
-
-                if (!ct.isNullOrBlank() && !iv.isNullOrBlank()) {
-                    val inlineKeys = Regex(
-                        "(?i)(?:key|secret|aes[_-]?key|player[_-]?key)\\s*[:=]\\s*[\\\"']([^\\\"']{8,128})[\\\"']"
-                    ).findAll(embedHtml).map { it.groupValues[1] }.toList()
-
-                    val keys = linkedSetOf<String>().apply {
-                        addAll(inlineKeys)
-                        add("dramadizilerim.com")
-                        add("dramadizilerim")
-                        add("DramaDizilerim")
-                        add("Dramadizilerim")
-                        add("dramadizilerim-player")
-                        add("dramadizilerim.com-player")
-                        add("dramawave")
-                        add("DramaWave")
-                        add("mydramawave.com")
-                        add("player")
-                        if (videoId.isNotBlank()) add(videoId)
-                        if (timestamp.isNotBlank()) add(timestamp)
-                        if (videoId.isNotBlank() && timestamp.isNotBlank()) {
-                            add("$videoId$timestamp")
-                            add("$timestamp$videoId")
-                            add("$videoId:$timestamp")
-                            add("$timestamp:$videoId")
+                            is String -> addCandidate("Yedek " + (i + 1), item)
                         }
                     }
-
-                    tryDecryptMedia(ct, iv, keys).forEach { url ->
-                        emitMediaLink(url, iframeUrl, callback)
-                    }
                 }
-            }
 
-            // 3) Bilinen extractor'lardan biri iframe'i destekliyorsa.
-            runCatching {
-                loadExtractor(
-                    iframeUrl,
-                    episodeUrl,
-                    subtitleCallback,
-                    callback
-                )
+                val kindIsHls = playback.optString("kind").contains("hls", true)
+                var lastCode = 0
+                var subtitlesSent = false
+
+                for ((streamUrl, label) in candidates) {
+                    val probe = runCatching {
+                        app.get(
+                            streamUrl,
+                            headers = browserHeaders + mapOf("Range" to "bytes=0-0", "Referer" to pageUrl),
+                            referer = pageUrl,
+                            timeout = 12_000L
+                        )
+                    }.getOrNull()
+
+                    val code = probe?.code ?: 0
+                    lastCode = code
+                    if (code !in 200..299) continue
+
+                    val contentType = probe?.headers?.entries
+                        ?.firstOrNull { it.key.equals("content-type", true) }
+                        ?.value?.lowercase(Locale.ROOT).orEmpty()
+
+                    val isHls = when {
+                        contentType.contains("mpegurl") || contentType.contains("m3u8") -> true
+                        contentType.contains("video/mp4") -> false
+                        streamUrl.contains(".m3u8", true) -> true
+                        streamUrl.contains(".mp4", true) -> false
+                        else -> kindIsHls
+                    }
+
+                    if (!subtitlesSent) {
+                        emitSubtitles(html, playback, pageUrl, subtitleCallback)
+                        subtitlesSent = true
+                    }
+
+                    val quality = neonMediaQuality(streamUrl)
+                    val qualityText = if (quality > 0) quality.toString() + "p" else "Otomatik"
+                    emit(
+                        newExtractorLink(
+                            name,
+                            label + " • " + qualityText,
+                            streamUrl,
+                            if (isHls) ExtractorLinkType.M3U8 else ExtractorLinkType.VIDEO
+                        ) {
+                            this.referer = pageUrl
+                            this.headers = browserHeaders + mapOf(
+                                "Referer" to pageUrl,
+                                "Origin" to mainUrl
+                            )
+                            this.quality = quality
+                        }
+                    )
+                }
+
+                if (!emitted && lastCode != 0) {
+                    // API yanıtı var ama stream kontrolü başarısızsa alttaki Neon resolver denenir.
+                }
             }
         }
 
-        // Duplicate çağrılarda bile başarı dönmesi CloudStream tarafında daha
-        // güvenli davranış verir; callback'e hiç medya düşmediyse false döner.
-        var found = directCandidates.isNotEmpty() || !iframeUrl.isNullOrBlank()
-        if (!found) {
-            found = neonResolveLinks(
-                data = data,
+        // Eski / alternatif sayfalarda doğrudan medya veya iframe bulunursa yedek çözüm.
+        val fallbackCandidates = linkedSetOf<String>()
+        fallbackCandidates.addAll(findMediaUrls(html))
+        episodeDoc.select("video[src], video source[src], source[src], iframe[src], iframe[data-src]")
+            .forEach { node ->
+                val raw = node.attr("src").ifBlank { node.attr("data-src") }
+                if (raw.isNotBlank()) fallbackCandidates.add(neonNormalizeUrl(raw, pageUrl))
+            }
+
+        fallbackCandidates.toList().forEach { raw ->
+            emitMediaLink(raw, pageUrl, emit)
+        }
+
+        val iframeUrls = episodeDoc.select("iframe[src], iframe[data-src]")
+            .mapNotNull { node ->
+                val raw = node.attr("src").ifBlank { node.attr("data-src") }
+                raw.takeIf { it.isNotBlank() }?.let { neonNormalizeUrl(it, pageUrl) }
+            }
+            .distinct()
+
+        for (iframeUrl in iframeUrls) {
+            runCatching { loadExtractor(iframeUrl, pageUrl, subtitleCallback, emit) }
+            fallbackCandidates.add(iframeUrl)
+        }
+
+        if (!emitted) {
+            neonResolveLinkCandidates(
+                candidates = fallbackCandidates.ifEmpty { setOf(pageUrl) },
                 sourceName = "$name - NeonCore",
                 subtitleCallback = subtitleCallback,
-                callback = callback,
+                callback = emit,
+                maxDepth = 3,
+                referer = pageUrl
             )
         }
 
-        return found
+        return emitted
     }
 
-    // ------------------------------------------------------------------------
-    // HELPERS
+        // HELPERS
     // ------------------------------------------------------------------------
 
     private data class CardItem(
@@ -337,32 +414,86 @@ class Dramadizilerim : NeonMainAPI() {
     private fun parseCards(doc: org.jsoup.nodes.Document): List<CardItem> {
         val out = LinkedHashMap<String, CardItem>()
 
-        // Detay linkleri sitede /dizi/<slug> şeklinde geliyor. Nav linkleri,
-        // sayfalama ve kendine referans veren genel linkler filtreleniyor.
-        doc.select("a[href]").forEach { a ->
-            val raw = a.attr("href").trim()
+        // Güncel katalog kartları /dizi/<slug> adresine gider.
+        doc.select("a[href*=/dizi/]").forEach { anchor ->
+            val raw = anchor.attr("href").trim()
             if (raw.isBlank()) return@forEach
-            if (!raw.contains("/dizi/")) return@forEach
-            if (raw.contains("/dizi/\"")) return@forEach
 
-            val url = fixUrl(raw)
+            val url = neonNormalizeUrl(raw, mainUrl)
+            if (!url.contains("/dizi/")) return@forEach
+            if (url.contains("/diziler")) return@forEach
+
+            val image = anchor.selectFirst("img")
             val title = cleanTitle(
                 firstNonBlank(
-                    a.selectFirst("h2, h3, h4, .title, .name")?.text(),
-                    a.attr("title"),
-                    a.text()
+                    anchor.selectFirst("h2, h3, h4, .title, .name")?.text(),
+                    anchor.attr("title"),
+                    anchor.attr("aria-label")?.substringBefore(" — "),
+                    image?.attr("alt"),
+                    anchor.text()
                 ).orEmpty()
             )
+            if (title.length < 2 || title.equals("Diziler", true)) return@forEach
 
-            if (title.isBlank()) return@forEach
-            if (title.equals("Diziler", ignoreCase = true)) return@forEach
-            if (title.length < 2) return@forEach
-
-            val poster = a.selectFirst("img")?.let(::imageUrl)?.let(::fixUrl)
+            val poster = image?.let(::imageUrl)?.let { neonNormalizeUrl(it, url) }
             out[url] = CardItem(title, url, poster)
         }
 
         return out.values.toList()
+    }
+
+    private fun infoTable(doc: org.jsoup.nodes.Document): Map<String, Element> {
+        return doc.select("div.wp-infobox tr, table tr").mapNotNull { row ->
+            val key = row.selectFirst("th, td:first-child")?.text()?.trim()
+                ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val value = row.selectFirst("td:last-child") ?: return@mapNotNull null
+            key to value
+        }.toMap()
+    }
+
+    private suspend fun emitSubtitles(
+        html: String,
+        playback: JSONObject,
+        pageUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit
+    ) {
+        var captions = playback.optJSONArray("captions")
+        if (captions == null) {
+            val raw = Regex("""data-custom-captions\s*=\s*["']([^"']+)["']""")
+                .find(html)?.groupValues?.getOrNull(1)
+            if (raw != null) {
+                val decoded = Parser.unescapeEntities(raw, false).trim()
+                if (decoded.startsWith("[")) {
+                    captions = runCatching { JSONArray(decoded) }.getOrNull()
+                }
+            }
+        }
+        if (captions == null) return
+
+        val ordered = (0 until captions.length()).mapNotNull { index ->
+            val item = captions.optJSONObject(index) ?: return@mapNotNull null
+            val rawUrl = item.optString("url").takeIf { it.isNotBlank() && !it.equals("null", true) }
+                ?: return@mapNotNull null
+            val url = neonNormalizeUrl(rawUrl, mainUrl)
+            if (!url.startsWith("http")) return@mapNotNull null
+
+            val language = item.optString("language").trim()
+            val label = item.optString("label").trim().ifBlank { language }.ifBlank { "Altyazı" }
+            val normalized = (language + " " + label).lowercase(Locale.ROOT)
+            val priority = when {
+                normalized.contains("tr") || normalized.contains("türk") || normalized.contains("turk") -> 0
+                normalized.contains("en") || normalized.contains("english") -> 1
+                else -> 2
+            }
+            Triple(url, label, priority)
+        }.distinctBy { it.first }.sortedBy { it.third }.take(8)
+
+        val subtitleHeaders = browserHeaders + mapOf("Referer" to pageUrl)
+        ordered.forEach { item ->
+            subtitleCallback(newSubtitleFile(item.second, item.first) {
+                headers = subtitleHeaders
+            })
+        }
     }
 
     private fun hasNextPage(doc: org.jsoup.nodes.Document, currentPage: Int): Boolean {
