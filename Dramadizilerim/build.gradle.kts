@@ -1,4 +1,4 @@
-version = 4
+version = 5
 
 cloudstream {
     description = "Drama Dizilerim kısa dizi, Türkçe dublaj ve altyazılı drama arşivi"
