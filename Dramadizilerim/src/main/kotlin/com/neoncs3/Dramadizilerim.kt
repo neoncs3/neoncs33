@@ -649,8 +649,7 @@ class Dramadizilerim : NeonMainAPI() {
             .replace("\\/", "/")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
-                .removeSurrounding("\"")
-                .removeSurrounding("'")
+            .trim('"', '\'')
 
         if (url.startsWith("\\\"http")) url = url.removePrefix("\\\"")
         if (!url.startsWith("http")) return null
@@ -711,7 +710,7 @@ class Dramadizilerim : NeonMainAPI() {
             val value = Parser.unescapeEntities(candidate, false)
                 .replace("\\/", "/")
                 .trim()
-                .trim('"', '\\'')
+                .trim('"', '\'')
 
             val normalized = value.lowercase(Locale.ROOT)
             if (value.isBlank() ||
