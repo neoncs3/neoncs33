@@ -1,5 +1,25 @@
 [
     {
+        "iconUrl": "https://asyafilmizle.com//favicon.ico",
+        "fileHash": "sha256-5c2221f6bd0a97dec20895a11d6ff4fe0d6cfb65283ef52b941b3cb0f742ea25",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 86183,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "AsyaFilmIzle"
+        ],
+        "tvTypes": [
+            "TvSeries"
+        ],
+        "version": 3,
+        "internalName": "AsyaFilmIzle",
+        "description": "DiziPal T\u00fcrkiye katalog ve b\u00f6l\u00fcm sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AsyaFilmIzle.cs3",
+        "name": "AsyaFilmIzle"
+    },
+    {
         "iconUrl": "https://asyawatch.com/favicon.ico",
         "fileHash": "sha256-1c5dba4d957e18a7be2feb4a2722a5408ebedefd54f1b68a18337ad4b4369abb",
         "apiVersion": 1,
@@ -43,6 +63,90 @@
         "name": "AutoDaddyliveApp"
     },
     {
+        "iconUrl": "https://dizimag.one/favicon.ico",
+        "fileHash": "sha256-0bfd9561d074d9f18d9d5f989fc274e4e0dfd76b00c69284d1ca0b10844a3304",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 94636,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 17,
+        "internalName": "AutoDdizimagCom",
+        "description": "Dizimag g\u00fcncel alan ad\u0131 ve b\u00f6l\u00fcm oynat\u0131c\u0131 deste\u011fi",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AutoDdizimagCom.cs3",
+        "name": "AutoDdizimagCom"
+    },
+    {
+        "iconUrl": "https://www.hdfilmdiziizle.com/favicon.ico",
+        "fileHash": "sha256-e9bb35dfb594a261658cc437edd9227f0898744548ab303e236bdb050f50652c",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 91953,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 4,
+        "internalName": "AutoHdfilmdiziizleCom",
+        "description": "URL analizinden otomatik olu\u015fturuldu: hdfilmdiziizle.com",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AutoHdfilmdiziizleCom.cs3",
+        "name": "AutoHdfilmdiziizleCom"
+    },
+    {
+        "iconUrl": "https://klubnichka.live/favicon.ico",
+        "fileHash": "sha256-8e71e59046a3a298b22eaa349946975b3e0c894fc31392070b3dbae73ac4466e",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 56711,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "NSFW",
+            "TvSeries"
+        ],
+        "version": 5,
+        "internalName": "AutoKlubnichkaLive",
+        "description": "18+ canl\u0131 yay\u0131n sa\u011flay\u0131c\u0131s\u0131 (klubnichka.live)",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AutoKlubnichkaLive.cs3",
+        "name": "AutoKlubnichkaLive"
+    },
+    {
+        "iconUrl": "https://tvdiziler.tv/favicon.ico",
+        "fileHash": "sha256-8ef4a7e7b8164e38251f2712772594cb96b0a5e3f8f7ed1b2014874821751a5c",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 95394,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 11,
+        "internalName": "AutoTvdizilerTv",
+        "description": "URL analizinden otomatik olu\u015fturuldu: tvdiziler.tv",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/AutoTvdizilerTv.cs3",
+        "name": "AutoTvdizilerTv"
+    },
+    {
         "iconUrl": "https://www.canliradyodinle.fm/favicon.ico",
         "fileHash": "sha256-0da2841d45ad455ef2873778bd330a9799a529053e11e185a96c6d834d8c0e60",
         "apiVersion": 1,
@@ -61,6 +165,47 @@
         "description": "canliradyodinle.fm canl\u0131 radyo istasyonlar\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/CanliRadyoDinle.cs3",
         "name": "CanliRadyoDinle"
+    },
+    {
+        "iconUrl": "https://www.google.com/s2/favicons?domain=ddizi.tel&sz=%size%",
+        "fileHash": "sha256-9654a822ebc47e7b8e609bb5c30e4dd2564274ae23862b697dc4aa43cd611a60",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 68270,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "DDizi",
+        "description": "DDizi - yerli, yabanc\u0131 ve eski diziler",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/DDizi.cs3",
+        "name": "DDizi"
+    },
+    {
+        "iconUrl": "https://diziboxizle.com/favicon.ico",
+        "fileHash": "sha256-f9647af060b94902b1606b0f76c1a26a4a33253a6c016e46d222da311b28baa2",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 108971,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "DiziBoxizle"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 3,
+        "internalName": "DiziBoxizle",
+        "description": "DiziBoxizle film ve dizi katalog sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/DiziBoxizle.cs3",
+        "name": "DiziBoxizle"
     },
     {
         "iconUrl": "https://dizican.cc/favicon.ico",
@@ -83,6 +228,110 @@
         "description": "DiziCaN \u2014 T\u00fcrk\u00e7e altyaz\u0131l\u0131 Asya dizileri ve filmler",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/DiziCaN.cs3",
         "name": "DiziCaN"
+    },
+    {
+        "iconUrl": "https://www.google.com/s2/favicons?domain=dizidad.com&sz=%size%",
+        "fileHash": "sha256-70ffe0992e78a7fb4bacc257db25a78ca28795c5b138338c1da85b3b6d5955bc",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 77476,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 26,
+        "internalName": "DiziDad",
+        "description": "DiziDAD \u2014 t\u00fcm diziler, filmler ve eksiksiz sezon/b\u00f6l\u00fcm listeleri",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/DiziDad.cs3",
+        "name": "DiziDad"
+    },
+    {
+        "iconUrl": "https://dizigecesi.com/favicon.ico",
+        "fileHash": "sha256-febba303251d8ea778b23107b2affa05a3a647b9069834594d3001ae58e984b5",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 82596,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 4,
+        "internalName": "Dizigecesi",
+        "description": "Dizigecesi film ve dizi sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/Dizigecesi.cs3",
+        "name": "Dizigecesi"
+    },
+    {
+        "iconUrl": "https://dizipal1586.com/favicon.ico",
+        "fileHash": "sha256-9b9906a955c68100afa46829cf104d54a32515fe463198e4a2fb4ba32bb0aed6",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 74263,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 3,
+        "internalName": "DiziPal",
+        "description": "Dizipal dizi ve film sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/DiziPal.cs3",
+        "name": "DiziPal"
+    },
+    {
+        "iconUrl": "https://dramadizilerim1.com/favicon.ico",
+        "fileHash": "sha256-821ead33a6841a6f3390fa6a9633a724832f646b812ad111d467dd5efb618702",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 72023,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "Dramadizilerim"
+        ],
+        "tvTypes": [
+            "TvSeries",
+            "AsianDrama"
+        ],
+        "version": 5,
+        "internalName": "Dramadizilerim",
+        "description": "Drama Dizilerim k\u0131sa dizi, T\u00fcrk\u00e7e dublaj ve altyaz\u0131l\u0131 drama ar\u015fivi",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/Dramadizilerim.cs3",
+        "name": "Dramadizilerim"
+    },
+    {
+        "iconUrl": "https://www.filmmodu.one/favicon.ico",
+        "fileHash": "sha256-5aca412ad7ad1226bc32403a374428c59ff98ec03f8d01737c8f3c1c9a091075",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 68895,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Movie"
+        ],
+        "version": 3,
+        "internalName": "FilmModu",
+        "description": "FilmModu film sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/FilmModu.cs3",
+        "name": "FilmModu"
     },
     {
         "iconUrl": "https://www.hdfilmcehennemi2.biz/favicon.ico",
@@ -129,6 +378,27 @@
         "name": "InatBox"
     },
     {
+        "iconUrl": "https://www.google.com/s2/favicons?domain=jetfilmizle.app&sz=%size%",
+        "fileHash": "sha256-59af86743ac6f9667fe0688fa63f09497252fe2e68b21e46256fbd86c009db35",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 96042,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Movie",
+            "TvSeries"
+        ],
+        "version": 40,
+        "internalName": "JetFilmizle",
+        "description": "Jet Film - T\u00fcrk\u00e7e dublajl\u0131 ve altyaz\u0131l\u0131 film sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/JetFilmizle.cs3",
+        "name": "JetFilmizle"
+    },
+    {
         "iconUrl": "https://tv.newtane.com/favicon.ico",
         "fileHash": "sha256-374796e9d52672c10e7a33c882f776d262ad847429a14ff865537bbc15e6007c",
         "apiVersion": 1,
@@ -147,6 +417,27 @@
         "description": "NewTV Live \u2014 tv.newtane.com canl\u0131 yay\u0131n sa\u011flay\u0131c\u0131s\u0131",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/NewTVLive.cs3",
         "name": "NewTVLive"
+    },
+    {
+        "iconUrl": "https://www.setfilmizle.ltd/favicon.ico",
+        "fileHash": "sha256-16debace1b3b9be18bcd343e975fa6340035e980a0cb97764158f914d53bf504",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 78534,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "TvSeries",
+            "Movie"
+        ],
+        "version": 3,
+        "internalName": "SetFilmIzle",
+        "description": "SetFilmIzle film ve dizi sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/SetFilmIzle.cs3",
+        "name": "SetFilmIzle"
     },
     {
         "iconUrl": "https://shortizle.com/favicon.ico",
@@ -169,6 +460,26 @@
         "name": "Shortizle"
     },
     {
+        "iconUrl": "https://www.google.com/s2/favicons?domain=sinemacc.com&sz=%size%",
+        "fileHash": "sha256-fa3ed8438d42e7c727699460b6623dd7d97bd84553ae03698f9dac72878868a9",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 78488,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "Movie"
+        ],
+        "version": 23,
+        "internalName": "SinemaCX",
+        "description": "Sinema CC - T\u00fcrk\u00e7e dublaj ve altyaz\u0131l\u0131 film sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/SinemaCX.cs3",
+        "name": "SinemaCX"
+    },
+    {
         "fileHash": "sha256-cebac6202be10d91ceae053ecd649382ca27c367f50a9e7209cacc2885a82e7b",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
@@ -186,6 +497,48 @@
         "description": "DaddyLive 24/7 canl\u0131 TV kanallar\u0131 (thedaddy.li)",
         "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/TheDaddyLive.cs3",
         "name": "TheDaddyLive"
+    },
+    {
+        "fileHash": "sha256-a92beda6a28c57c2c1461d2fdcf506176b1cf4e3863270554130bfa9412f1934",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 54129,
+        "status": 1,
+        "language": "ru",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "NSFW"
+        ],
+        "version": 3,
+        "internalName": "TiZam",
+        "description": "Tizam",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/TiZam.cs3",
+        "name": "TiZam"
+    },
+    {
+        "iconUrl": "https://www.google.com/s2/favicons?domain=https://webdramaturkey2.com&sz=%size%",
+        "fileHash": "sha256-26624d805328f33aff95ba5b7b56c8049dddcc5fb0106bb86d003777b82c4f02",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 86088,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "AsianDrama",
+            "Movie",
+            "Anime",
+            "Others"
+        ],
+        "version": 3,
+        "internalName": "WebDramaTurkey",
+        "description": "Web Drama Turkey Kore, \u00c7in ve Asya dizileri sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/WebDramaTurkey.cs3",
+        "name": "WebDramaTurkey"
     },
     {
         "fileHash": "sha256-40cbf93bb24b99054a1d1df06222c3c2a616bbb465c805ce95451a79c30fd3d9",
