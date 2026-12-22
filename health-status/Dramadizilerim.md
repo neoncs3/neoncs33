@@ -1,6 +1,6 @@
 # 🟢 Dramadizilerim
 
-Kodda kayıtlı domain: https://dramadizilerim.com
+Kodda kayıtlı domain: https://dramadizilerim1.com
 
 Son HTTP URL: https://dramadizilerim1.com
 
