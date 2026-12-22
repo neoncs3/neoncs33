@@ -649,7 +649,8 @@ class Dramadizilerim : NeonMainAPI() {
             .replace("\\/", "/")
             .replace("&amp;", "&")
             .replace("&quot;", "\"")
-            .trim('"', '\'')
+                .removeSurrounding("\"")
+                .removeSurrounding("'")
 
         if (url.startsWith("\\\"http")) url = url.removePrefix("\\\"")
         if (!url.startsWith("http")) return null
@@ -728,7 +729,7 @@ class Dramadizilerim : NeonMainAPI() {
 
         // Bazı platform kartları <img> yerine CSS background-image kullanıyor.
         val style = image.attr("style")
-        return Regex("""(?i)background(?:-image)?\\s*:\\s*url\\((?:['"])?([^)'"]+)""")
+        return Regex("""(?i)background(?:-image)?\s*:\s*url\((?:['"])?([^)'"]+)""")
             .find(style)
             ?.groupValues
             ?.getOrNull(1)
