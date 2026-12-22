@@ -62,6 +62,7 @@ class NeonPlaybackSmokeTest {
         val hdfilmCollectionOnly: Boolean = false,
         val hdfilmSeriesOnly: Boolean = false,
         val hdfilmSearchOnly: Boolean = false,
+        val dramadizilerimPosterOnly: Boolean = false,
     )
     data class Result(
         val provider: String,
@@ -389,6 +390,12 @@ class NeonPlaybackSmokeTest {
         Target("DiziPal", listOf("Wednesday", "The Last of Us", "Stranger Things")),
         Target("Dizigecesi", listOf("Wednesday", "The Last of Us", "The Boys")),
         Target("Dramadizilerim", listOf("Genç Mafya Babası", "Eski Sevgilimin Rakibiyle Sahte Aşk", "Hayalet Kralın Dönüşü")),
+        Target(
+            name = "Dramadizilerim • kategori afiş testi",
+            queries = emptyList(),
+            dramadizilerimPosterOnly = true,
+            apiName = "DramaDizilerim",
+        ),
         Target("FilmModu", listOf("Inception", "Interstellar", "The Batman")),
         Target(
             "JetFilmizle",
@@ -1080,6 +1087,103 @@ class NeonPlaybackSmokeTest {
         )
     }
 
+    private suspend fun testDramadizilerimCategoryPosters(
+        context: Context,
+        api: MainAPI,
+        target: Target,
+    ): Result {
+        val stats = mutableListOf<String>()
+        val missingPosters = mutableListOf<String>()
+        val imageSamples = mutableListOf<Pair<String, String>>()
+        var totalCards = 0
+        var totalPosters = 0
+        var loadedCategories = 0
+
+        for (page in api.mainPage) {
+            val cards = runCatching {
+                api.getMainPage(
+                    1,
+                    MainPageRequest(page.name, page.data, page.horizontalImages),
+                )?.items?.flatMap { it.list }.orEmpty()
+            }.getOrElse {
+                stats.add("${page.name}: hata=${err(it)}")
+                emptyList()
+            }
+
+            if (cards.isEmpty()) {
+                stats.add("${page.name}: kart yok")
+                continue
+            }
+
+            loadedCategories++
+            totalCards += cards.size
+            val withPoster = cards.filter { !it.posterUrl.isNullOrBlank() }
+            totalPosters += withPoster.size
+            stats.add("${page.name}: posterUrl=${withPoster.size}/${cards.size}")
+
+            cards.filter { it.posterUrl.isNullOrBlank() }.take(3).forEach {
+                missingPosters.add("${page.name}/${it.name}")
+            }
+            withPoster.firstOrNull()?.let {
+                imageSamples.add("${page.name}/${it.name}" to it.posterUrl!!)
+            }
+        }
+
+        var downloaded = 0
+        val imageErrors = mutableListOf<String>()
+        for ((label, poster) in imageSamples) {
+            val result = runCatching {
+                val request = ImageRequest.Builder(context)
+                    .data(poster)
+                    .httpHeaders(NetworkHeaders.Builder().also { headers ->
+                        headers["User-Agent"] = USER_AGENT
+                        headers["Referer"] = api.mainUrl.trimEnd('/') + "/"
+                    }.build())
+                    .build()
+                SingletonImageLoader.get(context).execute(request)
+            }.getOrElse {
+                imageErrors.add("$label: ${err(it)}")
+                null
+            }
+
+            when (result) {
+                is SuccessResult -> downloaded++
+                is ErrorResult -> imageErrors.add("$label: ${err(result.throwable)}")
+                else -> imageErrors.add("$label: görsel isteği sonuç vermedi")
+            }
+        }
+
+        val ok = loadedCategories == api.mainPage.size &&
+            totalCards > 0 &&
+            totalPosters == totalCards &&
+            downloaded == api.mainPage.size
+
+        val item = stats.joinToString("; ") +
+            "; toplam afiş=$totalPosters/$totalCards; indirilen örnek=$downloaded/${api.mainPage.size}"
+        val error = if (ok) null else buildString {
+            if (loadedCategories != api.mainPage.size) {
+                append("Kategori yüklenemedi: ${loadedCategories}/${api.mainPage.size}. ")
+            }
+            if (missingPosters.isNotEmpty()) {
+                append("Afiş URL'si eksik: ${missingPosters.joinToString(", ")}. ")
+            }
+            if (totalCards == 0) append("Kategorilerden hiç kart dönmedi. ")
+            if (imageErrors.isNotEmpty()) append("Görsel indirme hatası: ${imageErrors.joinToString("; ")}")
+        }.take(1200)
+
+        Log.d(
+            "NEON_POSTER",
+            "provider=${target.name} $item result=${if (ok) "PASS" else "FAIL"}",
+        )
+        return Result(
+            provider = target.name,
+            status = if (ok) "PASS" else "FAIL",
+            item = item,
+            links = downloaded,
+            error = error,
+        )
+    }
+
     private suspend fun testHdfilmSiteSearch(
         api: MainAPI,
         target: Target,
@@ -1279,6 +1383,9 @@ class NeonPlaybackSmokeTest {
         }
         if (target.catalogPosterOnly) {
             return testShortizleCatalogPosters(api, target)
+        }
+        if (target.dramadizilerimPosterOnly) {
+            return testDramadizilerimCategoryPosters(context, api, target)
         }
         if (target.hdfilmSearchOnly) {
             return testHdfilmSiteSearch(api, target)
