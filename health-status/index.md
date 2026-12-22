@@ -23,7 +23,7 @@ Bu rapor tools/provider_health.py tarafından otomatik güncellenir.
 | **FilmModu** | 🟢 | https://www.filmmodu.one | https://www.filmmodu.one | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **HDFilmCehennemi** | 🟢 | https://www.hdfilmcehennemi2.biz | https://www.hdfilmcehennemi2.biz | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **InatBox** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
-| **JetFilmizle** | 🟢 | https://jetfilmizle.app | https://jetfilmizle.uk | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
+| **JetFilmizle** | 🔴 | https://jetfilmizle.app | https://jetfilmizle.uk | ❌ (404) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **NeonHub** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **NewTVLive** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **SetFilmIzle** | 🟢 | https://www.setfilmizle.ltd | https://www.setfilmizle.ltd | ✅ (200) | 1 / 0 | ✅ | ✅ | ✅ | ✅ |
