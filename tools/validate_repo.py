@@ -193,9 +193,8 @@ for module in modules:
             "video": r"(?:neonResolve(?:LinkCandidates|Links)|resolveLocally)\s*\(",
         })
 
-    # Validate every provider separately. This matters for NeonHub because its
-    # single module contains several providers; adjacent source files must not
-    # affect an individual provider's TMDB/loadLinks checks.
+    # Validate every provider separately. Aggregate modules may contain several
+    # providers; adjacent source files must not affect an individual provider's checks.
     for source in provider_texts:
         for label, pattern in checks.items():
             if not re.search(pattern, source):
