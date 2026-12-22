@@ -91,7 +91,7 @@ class Dramadizilerim : NeonMainAPI() {
     // ------------------------------------------------------------------------
 
     override suspend fun getMainPage(page: Int, request: MainPageRequest): HomePageResponse {
-        val url = request.data.replace("{page}", page.toString())
+        val url = request.data.replace("SAYFA", page.toString()).replace("{page}", page.toString())
         val doc = app.get(url, headers = browserHeaders).document
 
         val results = parseCards(doc).map { it.toSearchResponse(this) }
