@@ -59,6 +59,7 @@ expected = {
     "NewTVLive": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/NewTVLive.cs3",
     "CanliRadyoDinle": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/CanliRadyoDinle.cs3",
     "HDFilmCehennemi": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/HDFilmCehennemi.cs3",
+    "Dramadizilerim": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/Dramadizilerim.cs3",
 }
 for name, expected_url in expected.items():
     matches = [item for item in manifest if item.get("internalName") == name]
@@ -110,8 +111,8 @@ echo "=== Gerçek CloudStream / ExoPlayer testi ==="
 set +e
 ./gradlew :app:connectedPrereleaseDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.lagradost.cloudstream3.NeonPlaybackSmokeTest \
-  -Pandroid.testInstrumentationRunnerArguments.providers='Shortizle,HDFilmCehennemi' \
-  -Pandroid.testInstrumentationRunnerArguments.targets='Shortizle • Aksiyon afiş testi|Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma|HDFilmCehennemi • Site içi arama testi|HDFilmCehennemi • Seri Filmler ayrı afiş testi|HDFilmCehennemi • Dizi türü ve bölüm listesi|HDFilmCehennemi • Matrix film gerçek oynatma|HDFilmCehennemi • Dexter S2E8 gerçek oynatma' \
+  -Pandroid.testInstrumentationRunnerArguments.providers='Shortizle,HDFilmCehennemi,Dramadizilerim' \
+  -Pandroid.testInstrumentationRunnerArguments.targets='Shortizle • Aksiyon afiş testi|Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma|HDFilmCehennemi • Site içi arama testi|HDFilmCehennemi • Seri Filmler ayrı afiş testi|HDFilmCehennemi • Dizi türü ve bölüm listesi|HDFilmCehennemi • Matrix film gerçek oynatma|HDFilmCehennemi • Dexter S2E8 gerçek oynatma|Dramadizilerim' \
   --no-daemon --stacktrace 2>&1 | tee "${RUNNER_TEMP}/instrumentation.log"
 TEST_EXIT="${PIPESTATUS[0]}"
 set -e
