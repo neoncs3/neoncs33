@@ -34,7 +34,7 @@ class Dramadizilerim : NeonMainAPI() {
         "User-Agent" to USER_AGENT,
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-        "Referer" to "$baseUrl/"
+        "Referer" to "$mainUrl/"
     )
 
     private val rows = listOf(
