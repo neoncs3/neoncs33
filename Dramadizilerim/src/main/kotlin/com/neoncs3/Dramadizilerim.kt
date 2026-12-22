@@ -34,7 +34,7 @@ class Dramadizilerim : NeonMainAPI() {
         "User-Agent" to USER_AGENT,
         "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language" to "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
-        "Referer" to "$mainUrl/"
+        "Referer" to "$baseUrl/"
     )
 
     private val rows = listOf(
@@ -78,7 +78,7 @@ class Dramadizilerim : NeonMainAPI() {
             }.getOrNull() ?: continue
 
             parseCards(document).forEach { item ->
-                found[item.url] = item.toSearchResponse(this)
+                found[item.url] = item.toSearchResponse(this, mainUrl)
             }
             if (found.isNotEmpty()) break
         }
@@ -94,7 +94,7 @@ class Dramadizilerim : NeonMainAPI() {
         val url = request.data.replace("SAYFA", page.toString()).replace("{page}", page.toString())
         val doc = app.get(url, headers = browserHeaders).document
 
-        val results = parseCards(doc).map { it.toSearchResponse(this) }
+        val results = parseCards(doc).map { it.toSearchResponse(this, mainUrl) }
         val hasNext = hasNextPage(doc, page)
 
         return newHomePageResponse(request.name, results, hasNext)
@@ -150,7 +150,7 @@ class Dramadizilerim : NeonMainAPI() {
             ?.replace(',', '.')?.toDoubleOrNull()
 
         val recommendations = parseCards(doc)
-            .map { it.toSearchResponse(this) }
+            .map { it.toSearchResponse(this, mainUrl) }
             .filter { it.url != pageUrl && !it.posterUrl.isNullOrBlank() }
             .distinctBy { it.url }
             .take(12)
@@ -398,15 +398,15 @@ class Dramadizilerim : NeonMainAPI() {
         val poster: String?,
         val type: TvType = TvType.TvSeries
     ) {
-        fun toSearchResponse(api: MainAPI): SearchResponse {
+        fun toSearchResponse(api: MainAPI, baseUrl: String): SearchResponse {
             return when (type) {
                 TvType.Movie -> api.newMovieSearchResponse(title, url, TvType.Movie) {
                     posterUrl = poster
-                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")
+                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to "$baseUrl/")
                 }
                 else -> api.newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
                     posterUrl = poster
-                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")
+                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to "$baseUrl/")
                 }
             }
         }
