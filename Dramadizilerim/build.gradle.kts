@@ -1,12 +1,12 @@
-version = 3
+version = 4
 
 cloudstream {
-    description = "DiziPal Türkiye katalog ve bölüm sağlayıcısı"
+    description = "Drama Dizilerim kısa dizi, Türkçe dublaj ve altyazılı drama arşivi"
     authors = listOf("Dramadizilerim")
     status = 1
-    tvTypes = listOf("TvSeries")
+    tvTypes = listOf("TvSeries", "AsianDrama")
     language = "tr"
-    iconUrl = "https://www.dramadizilerim.com/favicon.ico"
+    iconUrl = "https://dramadizilerim1.com/favicon.ico"
 }
 
 android {
