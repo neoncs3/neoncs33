@@ -309,9 +309,8 @@ class Dramadizilerim : NeonMainAPI() {
                     lastCode = code
                     if (code !in 200..299) continue
 
-                    val contentType = probe?.headers?.entries
-                        ?.firstOrNull { it.key.equals("content-type", true) }
-                        ?.value?.lowercase(Locale.ROOT).orEmpty()
+                    val contentType = probe?.headers?.get("content-type")
+                        ?.lowercase(Locale.ROOT).orEmpty()
 
                     val isHls = when {
                         contentType.contains("mpegurl") || contentType.contains("m3u8") -> true
