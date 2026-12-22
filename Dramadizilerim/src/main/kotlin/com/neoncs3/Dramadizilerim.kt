@@ -402,9 +402,11 @@ class Dramadizilerim : NeonMainAPI() {
             return when (type) {
                 TvType.Movie -> api.newMovieSearchResponse(title, url, TvType.Movie) {
                     posterUrl = poster
+                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")
                 }
                 else -> api.newTvSeriesSearchResponse(title, url, TvType.TvSeries) {
                     posterUrl = poster
+                    posterHeaders = mapOf("User-Agent" to USER_AGENT, "Referer" to "$mainUrl/")
                 }
             }
         }
@@ -413,30 +415,41 @@ class Dramadizilerim : NeonMainAPI() {
     private fun parseCards(doc: org.jsoup.nodes.Document): List<CardItem> {
         val out = LinkedHashMap<String, CardItem>()
 
-        // Güncel katalog kartları /dizi/<slug> adresine gider.
-        doc.select("a[href*=/dizi/]").forEach { anchor ->
-            val raw = anchor.attr("href").trim()
-            if (raw.isBlank()) return@forEach
+        // Sitenin kendi çalışan eklentisindeki kart türleri + güncel /dizi/ bağlantıları.
+        doc.select("a.card-link, a.video-item-card, a.drama-card, a.video-link, a[href*=/dizi/]")
+            .forEach { anchor ->
+                val raw = anchor.attr("href").trim()
+                if (raw.isBlank()) return@forEach
 
-            val url = neonNormalizeUrl(raw, mainUrl)
-            if (!url.contains("/dizi/")) return@forEach
-            if (url.contains("/diziler")) return@forEach
+                val url = neonNormalizeUrl(raw, mainUrl)
+                if (!url.contains("/dizi/")) return@forEach
+                if (url.contains("/diziler")) return@forEach
 
-            val image = anchor.selectFirst("img")
-            val title = cleanTitle(
-                firstNonBlank(
-                    anchor.selectFirst("h2, h3, h4, .title, .name")?.text(),
-                    anchor.attr("title"),
-                    anchor.attr("aria-label")?.substringBefore(" — "),
-                    image?.attr("alt"),
-                    anchor.text()
-                ).orEmpty()
-            )
-            if (title.length < 2 || title.equals("Diziler", true)) return@forEach
+                val image = anchor.selectFirst("img")
+                val title = cleanTitle(
+                    firstNonBlank(
+                        anchor.selectFirst("h3, h2, h4, .title, .name")?.text(),
+                        anchor.attr("aria-label")?.substringBefore(" — "),
+                        anchor.attr("title"),
+                        image?.attr("alt"),
+                        anchor.selectFirst("p[title]")?.attr("title"),
+                        anchor.text()
+                    ).orEmpty()
+                )
+                if (title.length < 2 || title.equals("Diziler", true)) return@forEach
 
-            val poster = image?.let(::imageUrl)?.let { neonNormalizeUrl(it, url) }
-            out[url] = CardItem(title, url, poster)
-        }
+                // Bazı kategoriler gerçek posteri src yerine data-src/data-lazy-src
+                // alanında veya kartın CSS arka planında tutuyor.
+                val posterRaw = firstNonBlank(
+                    image?.let(::imageUrl),
+                    imageUrl(anchor),
+                    anchor.selectFirst("[style*=background]")?.let(::imageUrl)
+                )
+                val poster = posterRaw?.let { neonNormalizeUrl(it, url) }
+                    ?.takeIf { it.startsWith("http") }
+
+                out[url] = CardItem(title, url, poster)
+            }
 
         return out.values.toList()
     }
@@ -670,12 +683,57 @@ class Dramadizilerim : NeonMainAPI() {
     }
 
     private fun imageUrl(image: Element): String? {
-        return firstNonBlank(
-            image.attr("src"),
-            image.attr("data-src"),
-            image.attr("data-lazy-src"),
-            image.attr("data-original")
+        // Önce gerçek lazy URL alanları; src bazen data:image veya tek piksellik placeholder.
+        val attributes = listOf(
+            "data-src",
+            "data-lazy-src",
+            "data-original",
+            "data-original-src",
+            "data-lazy",
+            "data-poster",
+            "data-image",
+            "data-thumb",
+            "data-srcset",
+            "srcset",
+            "src"
         )
+
+        for (attribute in attributes) {
+            val raw = image.attr(attribute).trim()
+            if (raw.isBlank()) continue
+
+            val candidate = if (attribute.contains("srcset")) {
+                raw.substringBefore(',').trim().substringBefore(' ').trim()
+            } else {
+                raw
+            }
+            val value = Parser.unescapeEntities(candidate, false)
+                .replace("\\/", "/")
+                .trim()
+                .trim('"', '\\'')
+
+            val normalized = value.lowercase(Locale.ROOT)
+            if (value.isBlank() ||
+                normalized.startsWith("data:") ||
+                normalized.startsWith("javascript:") ||
+                normalized == "#" ||
+                normalized == "about:blank" ||
+                normalized.contains("placeholder") ||
+                normalized.contains("no-image") ||
+                normalized.endsWith("/blank.gif")
+            ) continue
+
+            return value
+        }
+
+        // Bazı platform kartları <img> yerine CSS background-image kullanıyor.
+        val style = image.attr("style")
+        return Regex("""(?i)background(?:-image)?\\s*:\\s*url\\((?:['"])?([^)'"]+)""")
+            .find(style)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.startsWith("data:", true) }
     }
 
     private fun fixUrl(url: String): String {
