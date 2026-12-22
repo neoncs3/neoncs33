@@ -112,7 +112,7 @@ set +e
 ./gradlew :app:connectedPrereleaseDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.lagradost.cloudstream3.NeonPlaybackSmokeTest \
   -Pandroid.testInstrumentationRunnerArguments.providers='Shortizle,HDFilmCehennemi,Dramadizilerim' \
-  -Pandroid.testInstrumentationRunnerArguments.targets='Shortizle • Aksiyon afiş testi|Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma|HDFilmCehennemi • Site içi arama testi|HDFilmCehennemi • Seri Filmler ayrı afiş testi|HDFilmCehennemi • Dizi türü ve bölüm listesi|HDFilmCehennemi • Matrix film gerçek oynatma|HDFilmCehennemi • Dexter S2E8 gerçek oynatma|Dramadizilerim' \
+  -Pandroid.testInstrumentationRunnerArguments.targets='Shortizle • Aksiyon afiş testi|Shortizle • İblis Öğretmenimi Ehlileştirdim oynatma|HDFilmCehennemi • Site içi arama testi|HDFilmCehennemi • Seri Filmler ayrı afiş testi|HDFilmCehennemi • Dizi türü ve bölüm listesi|HDFilmCehennemi • Matrix film gerçek oynatma|HDFilmCehennemi • Dexter S2E8 gerçek oynatma|Dramadizilerim|Dramadizilerim • kategori afiş testi' \
   --no-daemon --stacktrace 2>&1 | tee "${RUNNER_TEMP}/instrumentation.log"
 TEST_EXIT="${PIPESTATUS[0]}"
 set -e
