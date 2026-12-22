@@ -38,8 +38,8 @@ class Dramadizilerim : NeonMainAPI() {
     )
 
     private val rows = listOf(
-        "Son Eklenen" to "/diziler?sort=latest&page=SAYFA",
-        "Popüler" to "/populer?page=SAYFA",
+        "Son Eklenen" to "/diziler?page=SAYFA",
+        "Popüler" to "/drama-izle?page=SAYFA",
         "Türkçe Dublaj" to "/turkce-dublaj-drama?page=SAYFA",
         "DramaBox" to "/p/dramabox?page=SAYFA",
         "ReelShort" to "/p/reelshort?page=SAYFA",
@@ -413,44 +413,30 @@ class Dramadizilerim : NeonMainAPI() {
         }
     }
 
-    private fun parseCards(doc: org.jsoup.nodes.Document, pageReferer: String): List<CardItem> {
-        val out = LinkedHashMap<String, CardItem>()
+    private fun parseCards(doc: org.jsoup.nodes.Document, pageReferer: String): List<CardItem> =
+        doc.select("a.card-link, a.video-item-card, a.drama-card, a.video-link")
+            .mapNotNull { anchor -> toSearchCard(anchor, pageReferer) }
+            .distinctBy { it.url }
 
-        // Sitenin kendi çalışan eklentisindeki kart türleri + güncel /dizi/ bağlantıları.
-        doc.select("a.card-link, a.video-item-card, a.drama-card, a.video-link, a[href*=/dizi/]")
-            .forEach { anchor ->
-                val raw = anchor.attr("href").trim()
-                if (raw.isBlank()) return@forEach
+    private fun toSearchCard(el: Element, pageReferer: String): CardItem? {
+        val href = neonNormalizeUrl(el.attr("href"), mainUrl)
+            .takeIf { it.startsWith("http") } ?: return null
+        if (!href.contains("/dizi/")) return null
 
-                val url = neonNormalizeUrl(raw, mainUrl)
-                if (!url.contains("/dizi/")) return@forEach
-                if (url.contains("/diziler")) return@forEach
+        val image = el.selectFirst("img")
+        val title = firstNonBlank(
+            el.selectFirst("h3")?.text()?.trim(),
+            el.attr("aria-label").substringBefore(" — ").trim(),
+            el.selectFirst("p[title]")?.attr("title")?.trim(),
+            image?.attr("alt")?.trim()
+        )?.takeIf { it.isNotEmpty() } ?: return null
 
-                val image = anchor.selectFirst("img")
-                val title = cleanTitle(
-                    firstNonBlank(
-                        anchor.selectFirst("h3, h2, h4, .title, .name")?.text(),
-                        anchor.attr("aria-label")?.substringBefore(" — "),
-                        anchor.attr("title"),
-                        image?.attr("alt"),
-                        anchor.selectFirst("p[title]")?.attr("title"),
-                        anchor.text()
-                    ).orEmpty()
-                )
-                if (title.length < 2 || title.equals("Diziler", true)) return@forEach
+        // Working provider pattern: first img + posterSrcLazy(img).
+        val poster = image?.let(::posterSrcLazy)
+            ?.let { neonNormalizeUrl(it, pageReferer) }
+            ?.takeIf { it.startsWith("http") }
 
-                // Bazı kategoriler gerçek posteri src yerine data-src/data-lazy-src
-                // alanında veya kartın CSS arka planında tutuyor.
-                val posterRaw = firstNonBlank(
-                    posterFromCard(anchor)
-                )
-                val poster = posterRaw?.let { neonNormalizeUrl(it, url) }
-                    ?.takeIf { it.startsWith("http") }
-
-                out[url] = CardItem(title, url, poster, pageReferer)
-            }
-
-        return out.values.toList()
+        return CardItem(title, href, poster, pageReferer)
     }
 
     private fun infoTable(doc: org.jsoup.nodes.Document): Map<String, Element> {
@@ -681,105 +667,50 @@ class Dramadizilerim : NeonMainAPI() {
         }.getOrNull()
     }
 
-    private fun posterFromCard(anchor: Element): String? {
-        // Kartların afişleri sayfaya göre farklı lazy-load alanlarında tutulabiliyor.
-        // Bu nedenle img/src dışında picture/source, data-* ve CSS arka planlarını da tara.
-        val nodes = linkedSetOf<Element>()
-        nodes.add(anchor)
-        nodes.addAll(
-            anchor.select(
-                "img, source, picture, video, [style], [data-src], [data-lazy-src], " +
-                    "[data-original], [data-poster], [data-image], [data-thumb], " +
-                    "[data-thumbnail], [data-bg], [data-background], [data-background-image]"
-            )
+    private fun posterSrcLazy(image: Element): String? {
+        // Bigbull common posterSrcLazy yaklaşımı:
+        // lazy URL alanlarını önce oku; placeholder'ları atla; srcset ve CSS arka planına düş.
+        val placeholder = Regex(
+            """^(data:|about:|javascript:)|/(pixel|blank|lazy|placeholder|empty|spacer|transparent|altyazi|dublaj|tr-flag|en-flag)\.(png|gif|jpg|jpeg|svg|webp)""",
+            RegexOption.IGNORE_CASE
         )
 
-        for (node in nodes) {
-            val candidate = imageCandidates(node).firstOrNull() ?: continue
-            return candidate
-        }
-        return null
-    }
-
-    private fun imageCandidates(element: Element): List<String> {
-        val result = linkedSetOf<String>()
-        val attributes = listOf(
-            "data-original",
-            "data-original-src",
-            "data-lazy-src",
-            "data-lazy",
-            "data-lazyload",
+        for (attribute in listOf(
             "data-src",
-            "data-srcset",
-            "data-poster",
-            "data-image",
-            "data-image-url",
-            "data-thumb",
-            "data-thumbnail",
-            "data-echo",
-            "data-cfsrc",
+            "data-original",
+            "data-lazy-src",
+            "data-wpfc-original-src",
+            "data-lazy",
             "data-bg",
             "data-background",
-            "data-background-image",
-            "data-lazy-bg",
-            "poster",
-            "content",
-            "srcset",
+            "data-image",
+            "data-poster",
             "src"
-        )
-
-        for (attribute in attributes) {
-            val raw = element.attr(attribute).trim()
-            if (raw.isBlank()) continue
-            if (attribute.contains("srcset")) {
-                // srcset içindeki son aday çoğunlukla en yüksek çözünürlüklü afiştir.
-                raw.split(',').asReversed().forEach { entry ->
-                    result.add(entry.trim().substringBefore(' ').trim())
-                }
-            } else {
-                result.add(raw)
-            }
+        )) {
+            val value = image.attr(attribute).trim()
+            if (value.isNotEmpty() && !placeholder.containsMatchIn(value)) return value
         }
 
-        val styles = listOf(element.attr("style"), element.attr("data-style"))
-        val backgroundRegex = Regex("""url\(\s*['"]?([^)'"]+)""")
-        styles.forEach { style ->
-            backgroundRegex.findAll(style).forEach { match ->
-                match.groupValues.getOrNull(1)?.let(result::add)
-            }
+        for (attribute in listOf("data-srcset", "srcset")) {
+            val value = image.attr(attribute)
+                .substringBefore(',')
+                .trim()
+                .substringBefore(' ')
+                .trim()
+            if (value.isNotEmpty() && !placeholder.containsMatchIn(value)) return value
         }
 
-        return result.mapNotNull(::cleanImageCandidate)
+        val style = image.attr("style").trim()
+        val background = Regex(
+            """url\(['"]?([^'")\s]+)['"]?\)""",
+            RegexOption.IGNORE_CASE
+        ).find(style)?.groupValues?.getOrNull(1)?.trim()
+
+        return background?.takeIf { it.isNotEmpty() && !placeholder.containsMatchIn(it) }
     }
 
-    private fun cleanImageCandidate(raw: String): String? {
-        var value = Parser.unescapeEntities(raw, false)
-            .replace("\\/", "/")
-            .replace("&amp;", "&")
-            .trim()
-            .trim('"', '\'')
-
-        if (value.startsWith("https%3A", true) || value.startsWith("http%3A", true)) {
-            value = runCatching { URLDecoder.decode(value, "UTF-8") }.getOrDefault(value)
-        }
-
-        val normalized = value.lowercase(Locale.ROOT)
-        if (
-            value.isBlank() ||
-            normalized.startsWith("data:") ||
-            normalized.startsWith("javascript:") ||
-            normalized == "#" ||
-            normalized == "about:blank" ||
-            normalized.contains("placeholder") ||
-            normalized.contains("no-image") ||
-            normalized.contains("no_image") ||
-            normalized.contains("default-poster") ||
-            normalized.contains("loading") ||
-            normalized.endsWith("/blank.gif")
-        ) return null
-
-        return value
-    }
+    // Detail page metadata uses the same lazy-image extraction order.
+    private fun imageUrl(image: Element): String? = posterSrcLazy(image)
 
     private fun fixUrl(url: String): String {
         val cleaned = url.trim()
