@@ -1,14 +1,14 @@
-# 🟢 Dramadizilerim
+# 🟡 Dramadizilerim
 
 Kodda kayıtlı domain: https://dramadizilerim1.com
 
 Son HTTP URL: https://dramadizilerim1.com
 
-HTTP: ✅ 200
+HTTP: ❌ 403
 
-Anti-bot engeli: hayır
+Anti-bot engeli: evet
 
-Sayfa başlığı: Drama Dizilerim — Türkçe Dublaj &amp; Altyazılı Drama Dizileri İzle
+Sayfa başlığı: Just a moment...
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 

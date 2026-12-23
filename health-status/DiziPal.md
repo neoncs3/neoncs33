@@ -1,14 +1,14 @@
-# 🔴 DiziPal
+# 🟡 DiziPal
 
 Kodda kayıtlı domain: https://dizipal1586.com
 
-Son HTTP URL: https://dizipal1586.com
+Son HTTP URL: https://dizipal1610.com
 
-HTTP: ❌ 
+HTTP: ❌ 403
 
-Anti-bot engeli: hayır
+Anti-bot engeli: evet
 
-Sayfa başlığı: -
+Sayfa başlığı: Attention Required! | Cloudflare
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
@@ -26,5 +26,3 @@ Not: Bu rapor kaynak kodunun yapısını ve site HTTP erişimini ölçer; gerçe
 - TMDB playback yasağı: ✅
 
 Kaynak: DiziPal/src/main/kotlin/com/neoncs3/DiziPal.kt
-
-Hata: ReadTimeout: HTTPSConnectionPool(host='dizipal1592.com', port=443): Read timed out. (read timeout=20)
