@@ -209,7 +209,7 @@ internal object XtreamSecureSync {
                 onUnlocked()
             }
         }
-        dialog.show()
+        XtreamDialogTheme.show(context, dialog)
     }
 
     fun showSettings(context: Context) {
@@ -252,10 +252,10 @@ internal object XtreamSecureSync {
                 tvFocusFrame(context, it, 0xFF333333.toInt(), 0xFF494949.toInt())
             }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.let {
-                tvFocusFrame(context, it, 0xFF263B51.toInt(), 0xFF7D91A8.toInt())
+                tvFocusFrame(context, it, 0xFF333333.toInt(), 0xFF494949.toInt())
             }
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.let {
-                tvFocusFrame(context, it, 0xFF263B51.toInt(), 0xFF7D91A8.toInt())
+                tvFocusFrame(context, it, 0xFF333333.toInt(), 0xFF494949.toInt())
             }
             fun execute(upload: Boolean) {
                 val projectId = project.text.toString().trim()
@@ -281,7 +281,7 @@ internal object XtreamSecureSync {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { execute(true) }
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { execute(false) }
         }
-        dialog.show()
+        XtreamDialogTheme.show(context, dialog)
         dialog.window?.setLayout(
             (context.resources.displayMetrics.widthPixels * .94f).toInt().coerceAtMost(dp(context, 680)),
             (context.resources.displayMetrics.heightPixels * .88f).toInt()
@@ -561,7 +561,7 @@ internal object XtreamSecureSync {
         inputType = if (secret) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             else android.text.InputType.TYPE_CLASS_TEXT
         backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFF04408.toInt())
-        tvFocusFrame(context, this, 0xFF292929.toInt(), 0xFF60778F.toInt())
+        tvFocusFrame(context, this, 0xFF292929.toInt(), 0xFF494949.toInt())
         layoutParams = LinearLayout.LayoutParams(-1, dp(context, 48)).apply { bottomMargin = dp(context, 5) }
     }
     private fun dp(context: Context, value: Int): Int = (value * context.resources.displayMetrics.density).toInt()

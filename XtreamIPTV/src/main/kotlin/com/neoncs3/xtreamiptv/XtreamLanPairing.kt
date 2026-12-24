@@ -165,7 +165,7 @@ internal object XtreamLanPairing {
             background = GradientDrawable().apply {
                 cornerRadius = dp(context, 10).toFloat()
                 setColor(Color.rgb(36, 36, 36))
-                setStroke(dp(context, 2), Color.rgb(241, 185, 90))
+                setStroke(dp(context, 2), Color.rgb(240, 68, 8))
             }
         }, LinearLayout.LayoutParams(-1, -2))
 
@@ -181,7 +181,7 @@ internal object XtreamLanPairing {
             text = pin.chunked(4).joinToString(" ")
             textSize = 22f
             letterSpacing = 0.12f
-            setTextColor(Color.rgb(255, 239, 207))
+            setTextColor(Color.rgb(255, 255, 255))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextIsSelectable(true)
