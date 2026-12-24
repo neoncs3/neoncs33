@@ -1176,7 +1176,7 @@ internal object XtreamProfileSettings {
         }
         row.addView(txt(c, marker, 12f, "#E9EAEE", true).apply {
             gravity = android.view.Gravity.CENTER
-            background = panel(c, accent, accent, 12)
+            background = panel(c, P.GOLD, P.GOLD, 12)
         }, LinearLayout.LayoutParams(dp(c, 46), dp(c, 46)))
         val texts = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -1185,18 +1185,19 @@ internal object XtreamProfileSettings {
         texts.addView(txt(c, title, 15f, P.TEXT, true))
         texts.addView(txt(c, detail, 12f, P.MUTED).apply { setPadding(0, dp(c, 4), 0, 0) })
         row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(txt(c, "›", 27f, accent, true))
+        row.addView(txt(c, "›", 27f, P.GOLD, true))
         return row
     }
     private fun miniButton(c: Context, title: String, accent: String, click: () -> Unit) =
         txt(c, title, 13f, P.TEXT, true).apply {
             gravity = android.view.Gravity.CENTER
-            setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9))
-            // Primary actions use a filled accent background like the dialog's Kaydet button.
-            // Destructive actions retain their red accent; D-pad focus always switches to blue.
-            background = panel(c, accent, accent, 12)
+            minHeight = dp(c, 46)
+            setPadding(dp(c, 16), dp(c, 10), dp(c, 16), dp(c, 10))
+            // All normal actions share the CloudStream blue; destructive actions stay red.
+            val fill = if (accent == P.RED) P.RED else P.GOLD
+            background = panel(c, fill, fill, 12)
             isClickable = true
-            tvFocus(c, this, accent, accent, 12, P.TEXT, P.TEXT, P.GOLD, "#E9EAEE")
+            tvFocus(c, this, fill, fill, 12, P.TEXT, P.TEXT, P.GOLD, "#E9EAEE")
             setOnClickListener { click() }
         }
     private fun field(c: Context, parent: LinearLayout, caption: String, hint: String, value: String, type: Int): EditText {
@@ -1782,7 +1783,8 @@ internal object XtreamProfileSettings {
                 isFocusable = true
                 minHeight = px(48)
                 setTextColor(Color.parseColor("#E9EAEE"))
-                tvFocus(context, this, "#1C1C20", P.GOLD, 12, "#E9EAEE", "#E9EAEE", P.GOLD, "#E9EAEE")
+                background = panel(context, P.GOLD, P.GOLD, 12)
+                tvFocus(context, this, P.GOLD, P.GOLD, 12, "#E9EAEE", "#E9EAEE", P.GOLD, "#E9EAEE")
                 setOnClickListener {
                     checkboxes.forEach { it.isChecked = true }
                     Toast.makeText(
@@ -1797,8 +1799,9 @@ internal object XtreamProfileSettings {
                 isAllCaps = false
                 isFocusable = true
                 minHeight = px(48)
-                setTextColor(Color.parseColor("#F53B66"))
-                tvFocus(context, this, "#1C1C20", "#2B2C30", 12, "#F53B66", "#E9EAEE", P.GOLD, "#E9EAEE")
+                setTextColor(Color.parseColor("#E9EAEE"))
+                background = panel(context, P.GOLD, P.GOLD, 12)
+                tvFocus(context, this, P.GOLD, P.GOLD, 12, "#E9EAEE", "#E9EAEE", P.GOLD, "#E9EAEE")
                 setOnClickListener {
                     checkboxes.forEach { it.isChecked = false }
                     Toast.makeText(
