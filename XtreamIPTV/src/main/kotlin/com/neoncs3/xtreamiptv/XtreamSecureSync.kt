@@ -63,16 +63,16 @@ internal object XtreamSecureSync {
     private fun tvFocusFrame(
         context: Context,
         view: View,
-        normalFill: Int = 0xFF292929.toInt(),
-        normalBorder: Int = 0xFF494949.toInt()
+        normalFill: Int = 0xFF1C1C20.toInt(),
+        normalBorder: Int = 0xFF2B2C30.toInt()
     ) {
         view.isFocusable = true
         fun draw(focused: Boolean) {
-            val border = if (focused) 0xFFFFFFFF.toInt() else normalBorder
+            val border = if (focused) 0xFFE9EAEE.toInt() else normalBorder
             view.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 10f * context.resources.displayMetrics.density
-                setColor(if (focused) 0xFFF04408.toInt() else normalFill)
+                setColor(if (focused) 0xFF3D50FA.toInt() else normalFill)
                 setStroke(
                     (context.resources.displayMetrics.density * if (focused) 3 else 1).toInt(),
                     border
@@ -237,9 +237,9 @@ internal object XtreamSecureSync {
         box.addView(secret)
         val auto = CheckBox(context).apply {
             text = "Ayarlar açıldığında otomatik eşitle"
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(0xFFE9EAEE.toInt())
             isChecked = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(AUTO_SYNC_KEY, false)
-            tvFocusFrame(context, this, 0xFF292929.toInt(), 0xFF494949.toInt())
+            tvFocusFrame(context, this, 0xFF1C1C20.toInt(), 0xFF2B2C30.toInt())
         }
         box.addView(auto)
         box.addView(label(context, "Firebase'de Email/Password girişini aç, Cloud Firestore oluştur ve güvenlik kurallarını sadece oturum açan kullanıcının kendi UID kaydına izin verecek şekilde ayarla."))
@@ -249,13 +249,13 @@ internal object XtreamSecureSync {
             .setPositiveButton("Buluta Gönder", null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.let {
-                tvFocusFrame(context, it, 0xFF333333.toInt(), 0xFF494949.toInt())
+                tvFocusFrame(context, it, 0xFF2B2C30.toInt(), 0xFF2B2C30.toInt())
             }
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.let {
-                tvFocusFrame(context, it, 0xFF333333.toInt(), 0xFF494949.toInt())
+                tvFocusFrame(context, it, 0xFF2B2C30.toInt(), 0xFF2B2C30.toInt())
             }
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.let {
-                tvFocusFrame(context, it, 0xFF333333.toInt(), 0xFF494949.toInt())
+                tvFocusFrame(context, it, 0xFF2B2C30.toInt(), 0xFF2B2C30.toInt())
             }
             fun execute(upload: Boolean) {
                 val projectId = project.text.toString().trim()
@@ -548,20 +548,20 @@ internal object XtreamSecureSync {
     private fun vertical(context: Context) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(context, 18), dp(context, 12), dp(context, 18), dp(context, 12))
-        setBackgroundColor(0xFF171717.toInt())
+        setBackgroundColor(0xFF111111.toInt())
     }
     private fun label(context: Context, value: String) = TextView(context).apply {
-        text = value; textSize = 13f; setTextColor(0xFFBDBDBD.toInt())
+        text = value; textSize = 13f; setTextColor(0xFF9BA0A4.toInt())
         setPadding(dp(context, 2), dp(context, 8), dp(context, 2), dp(context, 5))
     }
     private fun input(context: Context, hintText: String, secret: Boolean) = EditText(context).apply {
         hint = hintText; textSize = 15f; setSingleLine(true)
-        setTextColor(0xFFFFFFFF.toInt()); setHintTextColor(0xFF8F8F8F.toInt())
+        setTextColor(0xFFE9EAEE.toInt()); setHintTextColor(0xFF9BA0A4.toInt())
         setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10))
         inputType = if (secret) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
             else android.text.InputType.TYPE_CLASS_TEXT
-        backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFF04408.toInt())
-        tvFocusFrame(context, this, 0xFF292929.toInt(), 0xFF494949.toInt())
+        backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF3D50FA.toInt())
+        tvFocusFrame(context, this, 0xFF1C1C20.toInt(), 0xFF2B2C30.toInt())
         layoutParams = LinearLayout.LayoutParams(-1, dp(context, 48)).apply { bottomMargin = dp(context, 5) }
     }
     private fun dp(context: Context, value: Int): Int = (value * context.resources.displayMetrics.density).toInt()

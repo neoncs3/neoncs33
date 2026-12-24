@@ -13,14 +13,14 @@ import android.widget.TextView
  * Android TV focus is obvious: orange fill, white 4dp outline, white text.
  */
 internal object XtreamDialogTheme {
-    private const val BG = "#171717"
-    private const val SURFACE = "#242424"
-    private const val SURFACE_ALT = "#292929"
-    private const val BORDER = "#494949"
-    private const val ORANGE = "#F04408"
-    private const val ORANGE_FOCUSED = "#C93605"
-    private const val WHITE = "#FFFFFF"
-    private const val MUTED = "#BDBDBD"
+    private const val BG = "#111111"
+    private const val SURFACE = "#1C1C20"
+    private const val SURFACE_ALT = "#161616"
+    private const val BORDER = "#2B2C30"
+    private const val ORANGE = "#3D50FA"
+    private const val ORANGE_FOCUSED = "#3D50FA"
+    private const val WHITE = "#E9EAEE"
+    private const val MUTED = "#9BA0A4"
 
     private fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
@@ -71,7 +71,7 @@ internal object XtreamDialogTheme {
             styleButton(context, it, ORANGE, ORANGE, WHITE)
         }
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.let {
-            styleButton(context, it, "#333333", BORDER, WHITE)
+            styleButton(context, it, "#2B2C30", BORDER, WHITE)
         }
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.let {
             styleButton(context, it, SURFACE_ALT, ORANGE, WHITE)
@@ -107,9 +107,13 @@ internal object XtreamDialogTheme {
         }
     }
 
-    fun show(context: Context, dialog: AlertDialog) {
-        dialog.show()
+    fun styleVisible(context: Context, dialog: AlertDialog) {
         styleDialogSurface(context, dialog)
         styleButtons(context, dialog)
+    }
+
+    fun show(context: Context, dialog: AlertDialog) {
+        dialog.show()
+        styleVisible(context, dialog)
     }
 }

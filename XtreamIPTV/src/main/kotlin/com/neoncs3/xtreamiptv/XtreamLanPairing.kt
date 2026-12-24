@@ -134,14 +134,14 @@ internal object XtreamLanPairing {
             setPadding(dp(context, 22), dp(context, 18), dp(context, 22), dp(context, 12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(context, 18).toFloat()
-                setColor(Color.rgb(23, 23, 23))
-                setStroke(dp(context, 1), Color.rgb(73, 73, 73))
+                setColor(Color.rgb(17, 17, 17))
+                setStroke(dp(context, 1), Color.rgb(43, 44, 48))
             }
         }
         content.addView(TextView(context).apply {
             text = "TELEFONDAN TV'YE GÜVENLİ AKTARIM"
             textSize = 17f
-            setTextColor(Color.rgb(240, 68, 8))
+            setTextColor(Color.rgb(61, 80, 250))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, -2))
@@ -149,7 +149,7 @@ internal object XtreamLanPairing {
         content.addView(TextView(context).apply {
             text = "Telefon ve TV aynı Wi-Fi ağında olmalı. Telefonda tarayıcının adres çubuğuna aşağıdaki TV adresini yaz."
             textSize = 13f
-            setTextColor(Color.rgb(255, 255, 255))
+            setTextColor(Color.rgb(233, 234, 238))
             gravity = Gravity.CENTER
             setPadding(0, dp(context, 10), 0, dp(context, 12))
         }, LinearLayout.LayoutParams(-1, -2))
@@ -157,22 +157,22 @@ internal object XtreamLanPairing {
         content.addView(TextView(context).apply {
             text = link
             textSize = 18f
-            setTextColor(Color.rgb(255, 255, 255))
+            setTextColor(Color.rgb(233, 234, 238))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextIsSelectable(true)
             setPadding(dp(context, 8), dp(context, 15), dp(context, 8), dp(context, 15))
             background = GradientDrawable().apply {
                 cornerRadius = dp(context, 10).toFloat()
-                setColor(Color.rgb(36, 36, 36))
-                setStroke(dp(context, 2), Color.rgb(240, 68, 8))
+                setColor(Color.rgb(22, 22, 22))
+                setStroke(dp(context, 2), Color.rgb(61, 80, 250))
             }
         }, LinearLayout.LayoutParams(-1, -2))
 
         content.addView(TextView(context).apply {
             text = "TEK KULLANIMLIK 14 RAKAMLI KOD"
             textSize = 11f
-            setTextColor(Color.rgb(189, 189, 189))
+            setTextColor(Color.rgb(155, 160, 164))
             gravity = Gravity.CENTER
             setPadding(0, dp(context, 12), 0, dp(context, 3))
         }, LinearLayout.LayoutParams(-1, -2))
@@ -181,7 +181,7 @@ internal object XtreamLanPairing {
             text = pin.chunked(4).joinToString(" ")
             textSize = 22f
             letterSpacing = 0.12f
-            setTextColor(Color.rgb(255, 255, 255))
+            setTextColor(Color.rgb(233, 234, 238))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextIsSelectable(true)
@@ -190,7 +190,7 @@ internal object XtreamLanPairing {
         content.addView(TextView(context).apply {
             text = "Telefonda XtreamIPTV > Yedekleme / Geri Yükleme > “Telefonla TV'ye gönder • Şifreli yedek” seçeneğini aç ve bu kodu gir. Şifreli yedek panoya kopyalanır. Sonra telefondaki tarayıcıda yukarıdaki TV adresini açıp yedeği yapıştır ve gönder.\n\nKod 3 dakika geçerlidir. Beş yanlış denemeden sonra aktarım kapanır. TV'deki kayıtlar yalnızca ekrandaki son onaydan sonra değişir."
             textSize = 12f
-            setTextColor(Color.rgb(189, 189, 189))
+            setTextColor(Color.rgb(155, 160, 164))
             gravity = Gravity.CENTER
             setPadding(0, dp(context, 10), 0, dp(context, 4))
         }, LinearLayout.LayoutParams(-1, -2))
@@ -485,14 +485,14 @@ internal object XtreamLanPairing {
 <meta name="referrer" content="no-referrer">
 <title>Neon Xtream - Telefon aktarımı</title>
 <style>
-*{box-sizing:border-box}body{margin:0;padding:22px;background:#0b1420;color:#f5f7fa;font-family:Arial,sans-serif}
-main{max-width:620px;margin:0 auto;background:#142235;border:1px solid #38516b;border-radius:18px;padding:22px}
-h1{font-size:22px;color:#f1b95a;margin:0 0 12px}p{line-height:1.55;color:#c5d1de}
-textarea{width:100%;min-height:220px;background:#091421;color:#fff;border:2px solid #536c86;border-radius:12px;padding:13px;font-size:14px;resize:vertical}
-button{width:100%;border:0;border-radius:12px;padding:15px;margin-top:12px;font-size:16px;font-weight:bold;background:#f1b95a;color:#172536}
-button.secondary{background:#294158;color:#fff}button:disabled{opacity:.55}
-#status{min-height:26px;color:#7ee0c6;font-weight:bold}
-.note{font-size:13px;color:#9fb1c5}
+*{box-sizing:border-box}body{margin:0;padding:22px;background:#111111;color:#E9EAEE;font-family:Arial,sans-serif}
+main{max-width:620px;margin:0 auto;background:#1C1C20;border:1px solid #2B2C30;border-radius:18px;padding:22px}
+h1{font-size:22px;color:#3D50FA;margin:0 0 12px}p{line-height:1.55;color:#9BA0A4}
+textarea{width:100%;min-height:220px;background:#161616;color:#E9EAEE;border:2px solid #2B2C30;border-radius:12px;padding:13px;font-size:14px;resize:vertical}
+button{width:100%;border:0;border-radius:12px;padding:15px;margin-top:12px;font-size:16px;font-weight:bold;background:#3D50FA;color:#FFFFFF}
+button.secondary{background:#2B2C30;color:#E9EAEE}button:disabled{opacity:.55}
+#status{min-height:26px;color:#3D50FA;font-weight:bold}
+.note{font-size:13px;color:#9BA0A4}
 </style>
 </head>
 <body>
