@@ -191,7 +191,7 @@ internal object XtreamSmartChannelSettings {
                 }
             }
             .setNegativeButton("Kapat", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun clearRecentChannels(context: Context) {
@@ -208,7 +208,7 @@ internal object XtreamSmartChannelSettings {
                 Toast.makeText(context, "Son izlenen kanal geçmişi temizlendi.", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Vazgeç", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun showFavorites(context: Context) {
@@ -219,7 +219,7 @@ internal object XtreamSmartChannelSettings {
                 .setMessage("Henüz favori kanal eklenmedi.")
                 .setPositiveButton("Kanal ekle") { _, _ -> addFavorite(context) }
                 .setNegativeButton("Geri") { _, _ -> show(context) }
-                .show()
+                .create().also { XtreamDialogTheme.show(context, it) }
             return
         }
         val labels = favorites.map {
@@ -237,12 +237,12 @@ internal object XtreamSmartChannelSettings {
                             showFavorites(context)
                         }
                         .setNegativeButton("Geri", null)
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                 }
             }
             .setPositiveButton("Kanal ekle") { _, _ -> addFavorite(context) }
             .setNegativeButton("Geri") { _, _ -> show(context) }
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun addFavorite(context: Context) {
@@ -276,7 +276,7 @@ internal object XtreamSmartChannelSettings {
                         .setTitle("Favoriye eklenecek kanal yok")
                         .setMessage("Önce bir Xtream profili veya M3U kanalı ekleyip ana sayfayı yenile.")
                         .setPositiveButton("Tamam", null)
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                     return@post
                 }
                 val labels = available.map {
@@ -292,7 +292,7 @@ internal object XtreamSmartChannelSettings {
                         }
                     }
                     .setNegativeButton("Geri") { _, _ -> show(context) }
-                    .show()
+                    .create().also { XtreamDialogTheme.show(context, it) }
             }
         }, "NeonSmartFavoriteLoader").apply {
             isDaemon = true
@@ -365,7 +365,7 @@ internal object XtreamSmartChannelSettings {
                         }
                     }
                     .setPositiveButton("Tamam", null)
-                    .show()
+                    .create().also { XtreamDialogTheme.show(context, it) }
             }
         }, "NeonSmartChannelScan").apply {
             isDaemon = true
@@ -542,7 +542,7 @@ internal object XtreamSmartChannelSettings {
                 .setTitle("Yinelenen kanal bulunmadı")
                 .setMessage(channels.size.toString() + " M3U kaydı kontrol edildi.")
                 .setPositiveButton("Tamam", null)
-                .show()
+                .create().also { XtreamDialogTheme.show(context, it) }
             return
         }
         AlertDialog.Builder(context)
@@ -556,7 +556,7 @@ internal object XtreamSmartChannelSettings {
                 Toast.makeText(context, duplicates.toString() + " tekrar kayıt kaldırıldı.", Toast.LENGTH_LONG).show()
             }
             .setNegativeButton("İptal", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private data class GoogleImageCandidate(
@@ -710,7 +710,7 @@ internal object XtreamSmartChannelSettings {
                         .setTitle("Otomatik logo araması tamamlandı")
                         .setMessage(report)
                         .setPositiveButton("Tamam", null)
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                 }.onFailure { error ->
                     Toast.makeText(
                         context,
@@ -961,7 +961,7 @@ internal object XtreamSmartChannelSettings {
                     "Kaynak listesini görmek için kanalı açıp oynatıcıdaki kaynak seçimini kullan."
             )
             .setPositiveButton("Tamam", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     fun alternativeChannels(context: Context, title: String, excludedId: String = ""): List<XtreamM3uChannel> =
