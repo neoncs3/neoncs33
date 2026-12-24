@@ -1070,7 +1070,7 @@ internal object XtreamProfileSettings {
                         views.forEach {
                             it.text = "Abonelik: Bilgi alınamadı"
                             it.setTextColor(col(P.MUTED))
-                            it.background = panel(context, "#1B344B", P.BORDER, 10)
+                            it.background = panel(context, "#F0F0F0", P.BORDER, 10)
                         }
                     }
                 }
@@ -1424,13 +1424,13 @@ internal object XtreamProfileSettings {
             setPadding(dp(context, 17), dp(context, 16), dp(context, 17), dp(context, 16))
             background = panel(context, "#F7F7F7", P.BORDER, 18)
         }
-        hero.addView(txt(context, "PROFİL YÖNETİMİ", 11f, P.MINT, true))
+        hero.addView(txt(context, "PROFİL YÖNETİMİ", 11f, P.GOLD, true))
         hero.addView(txt(context, profile.name, 21f, P.TEXT, true).apply {
             setPadding(0, dp(context, 5), 0, dp(context, 4))
         })
         hero.addView(txt(context, host, 13f, P.MUTED))
         addSubscriptionLabel(context, hero, profile, subscriptionTargets)
-        if (selected) hero.addView(chip(context, "ŞU ANDA AKTİF", "#24584F", P.MINT))
+        if (selected) hero.addView(chip(context, "ŞU ANDA AKTİF", "#DDEBDD", P.MINT))
         body.addView(hero)
         body.addView(section(context, "Bağlantı işlemleri"))
         val choices = mutableListOf<Triple<String, String, String>>()
