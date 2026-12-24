@@ -83,7 +83,6 @@ internal object XtreamDialogTheme {
 
     fun show(context: Context, dialog: AlertDialog) {
         dialog.show()
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         styleButtons(context, dialog)
     }
 }
