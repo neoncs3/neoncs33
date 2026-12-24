@@ -1189,12 +1189,14 @@ internal object XtreamProfileSettings {
         return row
     }
     private fun miniButton(c: Context, title: String, accent: String, click: () -> Unit) =
-        txt(c, title, 13f, accent, true).apply {
+        txt(c, title, 13f, P.TEXT, true).apply {
             gravity = android.view.Gravity.CENTER
             setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9))
-            background = panel(c, "#2B2C30", accent, 12)
+            // Primary actions use a filled accent background like the dialog's Kaydet button.
+            // Destructive actions retain their red accent; D-pad focus always switches to blue.
+            background = panel(c, accent, accent, 12)
             isClickable = true
-            tvFocus(c, this, "#2B2C30", accent, 12, accent, "#E9EAEE", P.GOLD, "#E9EAEE")
+            tvFocus(c, this, accent, accent, 12, P.TEXT, P.TEXT, P.GOLD, "#E9EAEE")
             setOnClickListener { click() }
         }
     private fun field(c: Context, parent: LinearLayout, caption: String, hint: String, value: String, type: Int): EditText {
