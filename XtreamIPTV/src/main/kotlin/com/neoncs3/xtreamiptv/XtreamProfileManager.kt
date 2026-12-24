@@ -1221,23 +1221,9 @@ internal object XtreamProfileSettings {
         return edit
     }
     private fun showSized(c: Context, dialog: AlertDialog) {
-        dialog.show()
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        XtreamDialogTheme.show(c, dialog)
         val m = c.resources.displayMetrics
         dialog.window?.setLayout((m.widthPixels * .94f).toInt().coerceAtMost(dp(c, 760)), (m.heightPixels * .9f).toInt())
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
-            setTextColor(col(P.GOLD))
-            tvFocus(c, this, "#F5F5F5", P.BORDER, 10, P.GOLD, "#FFFFFF", P.GOLD, "#A82E05")
-        }
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
-            setTextColor(col(P.MUTED))
-            setTextColor(col(P.TEXT))
-            tvFocus(c, this, "#F5F5F5", P.BORDER, 10, P.TEXT, "#FFFFFF", P.GOLD, "#A82E05")
-        }
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
-            setTextColor(col(P.MINT))
-            tvFocus(c, this, "#F5F5F5", P.BORDER, 10, P.MINT, "#FFFFFF", P.GOLD, "#A82E05")
-        }
     }
 
     private var pinUnlockedThisSession = false
@@ -1511,14 +1497,14 @@ internal object XtreamProfileSettings {
                                 }
                             }
                             .setNegativeButton("İptal", null)
-                            .show()
+                            .create().also { XtreamDialogTheme.show(context, it) }
                     }
                     1 -> restoreBackupFromClipboard(context)
                     2 -> preparePhoneTransferBackup(context)
                 }
             }
             .setNegativeButton("Geri") { _, _ -> show(context) }
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun preparePhoneTransferBackup(context: Context) {
@@ -1546,7 +1532,7 @@ internal object XtreamProfileSettings {
                 }
             }
             .setNegativeButton("Vazgeç", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun restoreBackupFromClipboard(context: Context) {
@@ -1593,7 +1579,7 @@ internal object XtreamProfileSettings {
                 }
             }
             .setNegativeButton("Vazgeç", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun showHomeCategorySettings(context: Context, profileId: String? = null) {
@@ -1748,7 +1734,7 @@ internal object XtreamProfileSettings {
                     .setTitle("Ana Sayfa Kategorileri")
                     .setMessage(message)
                     .setPositiveButton("Tamam", null)
-                    .show()
+                    .create().also { XtreamDialogTheme.show(context, it) }
                 return@post
             }
 
@@ -1938,6 +1924,7 @@ internal object XtreamProfileSettings {
                 }
             }
             dialog.show()
+            XtreamDialogTheme.styleButtons(context, dialog)
             val metrics = context.resources.displayMetrics
             val maxWidth = px(680)
             val dialogWidth = (metrics.widthPixels * 0.9f).toInt()
@@ -2092,7 +2079,7 @@ internal object XtreamProfileSettings {
                     .setTitle("Abonelik ve İstatistikler • ${profile.name}")
                     .setMessage(result + "\n\nNot: Bağlantı limiti, aynı anda açılabilen yayın sayısını belirtir.")
                     .setPositiveButton("Tamam", null)
-                    .show()
+                    .create().also { XtreamDialogTheme.show(context, it) }
             }
         }, "XtreamAccountInfo").apply {
             isDaemon = true
@@ -2348,13 +2335,13 @@ internal object XtreamProfileSettings {
                             Toast.makeText(context, "Yeni adres panoya kopyalandı.", Toast.LENGTH_SHORT).show()
                         }
                         .setNegativeButton("Şimdi değil", null)
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                 } else {
                     AlertDialog.Builder(context)
                         .setTitle("Xtream alan adı kontrolü")
                         .setMessage(result.message)
                         .setPositiveButton("Tamam", null)
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                 }
             }
         }, "XtreamDomainChangeScan").apply {
@@ -2540,7 +2527,7 @@ internal object XtreamProfileSettings {
                     .setTitle("İlk 5 Kanal • Yayın Kontrolü")
                     .setMessage(report)
                     .setPositiveButton("Tamam", null)
-                    .show()
+                    .create().also { XtreamDialogTheme.show(context, it) }
             }
         }, "XtreamFirstChannelsProbe").apply {
             isDaemon = true
@@ -2568,7 +2555,7 @@ internal object XtreamProfileSettings {
                 show(context)
             }
             .setNegativeButton("Vazgeç", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
 
@@ -2592,7 +2579,7 @@ internal object XtreamProfileSettings {
             .setNegativeButton("Geri") { _, _ ->
                 show(context)
             }
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun showM3uImportExport(context: Context) {
@@ -2612,7 +2599,7 @@ internal object XtreamProfileSettings {
                 }
             }
             .setNegativeButton("Geri") { _, _ -> showM3uManager(context) }
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun showM3uImportResult(context: Context, summary: XtreamM3uStore.ImportSummary) {
@@ -2624,7 +2611,7 @@ internal object XtreamProfileSettings {
                     "Geçersiz / atlanan kayıt: ${summary.invalid}"
             )
             .setPositiveButton("Tamam") { _, _ -> showM3uManager(context) }
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun importM3uFromClipboard(context: Context) {
@@ -2665,7 +2652,7 @@ internal object XtreamProfileSettings {
             .setPositiveButton("Yeni Liste") { _, _ -> showM3uPlaylistEditor(context, null) }
             .setNeutralButton("Tümünü Güncelle") { _, _ -> syncAllM3uPlaylists(context) }
             .setNegativeButton("Geri") { _, _ -> showM3uImportExport(context) }
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun showM3uPlaylistActions(context: Context, playlist: XtreamM3uPlaylist) {
@@ -2698,11 +2685,11 @@ internal object XtreamProfileSettings {
                             showM3uLists(context)
                         }
                         .setNegativeButton("Vazgeç", null)
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                 }
             }
             .setNegativeButton("Geri") { _, _ -> showM3uLists(context) }
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun downloadM3uText(url: String): String {
@@ -2820,7 +2807,7 @@ internal object XtreamProfileSettings {
                                         "Yalnızca bu listeye ait kanallar yenilendi. Elle eklediğin kanallar ve diğer M3U listeleri korundu."
                                 )
                                 .setPositiveButton("Tamam") { _, _ -> showM3uLists(context) }
-                                .show()
+                                .create().also { XtreamDialogTheme.show(context, it) }
                         } else {
                             Toast.makeText(
                                 context,
@@ -2835,7 +2822,7 @@ internal object XtreamProfileSettings {
                 }
             }
             .setNegativeButton("İptal", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun syncM3uPlaylist(context: Context, playlist: XtreamM3uPlaylist) {
@@ -2868,7 +2855,7 @@ internal object XtreamProfileSettings {
                                 "Geçersiz / atlanan: ${result.invalid}"
                         )
                         .setPositiveButton("Tamam") { _, _ -> showM3uLists(context) }
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                 } else {
                     AlertDialog.Builder(context)
                         .setTitle("M3U Güncellenemedi")
@@ -2876,7 +2863,7 @@ internal object XtreamProfileSettings {
                             (result as? Exception)?.message ?: "Liste indirilemedi. Önceki kanallar korunmuştur."
                         )
                         .setPositiveButton("Tamam", null)
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                 }
             }
         }, "XtreamM3uPlaylistSync").apply {
@@ -2925,7 +2912,7 @@ internal object XtreamProfileSettings {
                     .setTitle("M3U Listeleri Güncelleme")
                     .setMessage(message)
                     .setPositiveButton("Tamam") { _, _ -> showM3uLists(context) }
-                    .show()
+                    .create().also { XtreamDialogTheme.show(context, it) }
             }
         }, "XtreamM3uPlaylistSyncAll").apply {
             isDaemon = true
@@ -2976,11 +2963,11 @@ internal object XtreamProfileSettings {
                             showM3uManager(context)
                         }
                         .setNegativeButton("Vazgeç", null)
-                        .show()
+                        .create().also { XtreamDialogTheme.show(context, it) }
                 }
             }
             .setNegativeButton("Geri") { _, _ -> showM3uManager(context) }
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun probeStreamUrl(
@@ -3060,7 +3047,7 @@ internal object XtreamProfileSettings {
                             "\n\nBu kontrol HTTP yanıtını doğrular; tam oynatma ve codec uyumluluğunu garanti etmez."
                     )
                     .setPositiveButton("Tamam", null)
-                    .show()
+                    .create().also { XtreamDialogTheme.show(context, it) }
             }
         }, "XtreamM3uProbe").apply {
             isDaemon = true
@@ -3158,6 +3145,7 @@ internal object XtreamProfileSettings {
             }
         }
         dialog.show()
+        XtreamDialogTheme.styleButtons(context, dialog)
     }
 
     private fun showEditor(context: Context, existing: XtreamProfile?) {
