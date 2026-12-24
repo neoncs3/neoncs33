@@ -932,15 +932,15 @@ internal object XtreamBackupStore {
 
 internal object XtreamProfileSettings {
     private object P {
-        const val BG = "#0B1420"
-        const val CARD = "#172B41"
-        const val ALT = "#233B54"
-        const val BORDER = "#48627D"
-        const val TEXT = "#F5F7FA"
-        const val MUTED = "#A7B6C8"
-        const val GOLD = "#F1B95A"
-        const val MINT = "#55D6BE"
-        const val RED = "#DD766E"
+        const val BG = "#E5E5E5"
+        const val CARD = "#F6F6F6"
+        const val ALT = "#E8E8E8"
+        const val BORDER = "#BDBDBD"
+        const val TEXT = "#333333"
+        const val MUTED = "#686868"
+        const val GOLD = "#F04408"
+        const val MINT = "#347A3C"
+        const val RED = "#C43B32"
     }
 
     private data class SubscriptionBadge(val text: String, val tint: String)
@@ -1007,7 +1007,7 @@ internal object XtreamProfileSettings {
         val badge = subscriptionBadge(context, profile.id)
         val label = txt(context, badge.text, 12f, badge.tint, true).apply {
             setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
-            background = panel(context, "#1B344B", badge.tint, 10)
+            background = panel(context, "#F0F0F0", badge.tint, 10)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1064,7 +1064,7 @@ internal object XtreamProfileSettings {
                         views.forEach {
                             it.text = badge.text
                             it.setTextColor(col(badge.tint))
-                            it.background = panel(context, "#1B344B", badge.tint, 10)
+                            it.background = panel(context, "#F0F0F0", badge.tint, 10)
                         }
                     } else if (!subscriptionPrefs(context).contains("status:${profile.id}")) {
                         views.forEach {
@@ -1093,7 +1093,7 @@ internal object XtreamProfileSettings {
 
     /**
      * Clear Android TV / D-pad focus ring for every actionable row, button and field.
-     * The 3dp gold outline plus brighter fill is intentionally much stronger than
+     * The 3dp orange outline plus brighter fill is intentionally much stronger than
      * the normal card border, so the currently selected item is obvious at a distance.
      */
     private fun tvFocus(
@@ -1103,14 +1103,16 @@ internal object XtreamProfileSettings {
         normalBorder: String = P.BORDER,
         radius: Int = 12,
         normalText: String? = null,
-        focusedText: String = "#FFF2D2"
+        focusedText: String = "#FFFFFF",
+        focusedFill: String = "#FFE2D7",
+        focusedBorder: String = P.GOLD
     ) {
         view.isFocusable = true
         fun paint(focused: Boolean) {
-            val border = if (focused) P.GOLD else normalBorder
+            val border = if (focused) focusedBorder else normalBorder
             view.background = panel(
                 c,
-                if (focused) "#3A5D7B" else normalFill,
+                if (focused) focusedFill else normalFill,
                 border,
                 radius
             ).apply {
@@ -1132,7 +1134,7 @@ internal object XtreamProfileSettings {
                 item.gravity = android.view.Gravity.CENTER_VERTICAL
                 item.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 12))
                 item.minHeight = dp(c, 56)
-                tvFocus(c, item, "#1D344B", "#55718D", 10, P.TEXT)
+                tvFocus(c, item, "#F5F5F5", P.BORDER, 10, P.TEXT)
                 item.layoutParams = android.widget.AbsListView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
@@ -1167,12 +1169,12 @@ internal object XtreamProfileSettings {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(dp(c, 13), dp(c, 12), dp(c, 13), dp(c, 12))
-            background = panel(c, "#1C334A", "#4A6683", 14)
+            background = panel(c, "#F5F5F5", P.BORDER, 14)
             isClickable = true
-            tvFocus(c, this, "#1C334A", "#4A6683", 14)
+            tvFocus(c, this, "#F5F5F5", P.BORDER, 14)
             setOnClickListener { click() }
         }
-        row.addView(txt(c, marker, 12f, "#101C29", true).apply {
+        row.addView(txt(c, marker, 12f, "#FFFFFF", true).apply {
             gravity = android.view.Gravity.CENTER
             background = panel(c, accent, accent, 12)
         }, LinearLayout.LayoutParams(dp(c, 46), dp(c, 46)))
@@ -1190,9 +1192,9 @@ internal object XtreamProfileSettings {
         txt(c, title, 13f, accent, true).apply {
             gravity = android.view.Gravity.CENTER
             setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9))
-            background = panel(c, "#263F58", accent, 12)
+            background = panel(c, "#F1F1F1", accent, 12)
             isClickable = true
-            tvFocus(c, this, "#263F58", accent, 12, accent)
+            tvFocus(c, this, "#F1F1F1", accent, 12, accent, "#FFFFFF", P.GOLD, "#A82E05")
             setOnClickListener { click() }
         }
     private fun field(c: Context, parent: LinearLayout, caption: String, hint: String, value: String, type: Int): EditText {
@@ -1206,7 +1208,7 @@ internal object XtreamProfileSettings {
             setSingleLine(true)
             textSize = 15f
             setTextColor(col(P.TEXT))
-            setHintTextColor(col("#72849A"))
+            setHintTextColor(col("#858585"))
             setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12))
             minHeight = dp(c, 48)
             background = panel(c, P.ALT, P.BORDER, 12)
@@ -1225,16 +1227,16 @@ internal object XtreamProfileSettings {
         dialog.window?.setLayout((m.widthPixels * .94f).toInt().coerceAtMost(dp(c, 760)), (m.heightPixels * .9f).toInt())
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
             setTextColor(col(P.GOLD))
-            tvFocus(c, this, "#29445E", "#7691AD", 10, P.GOLD)
+            tvFocus(c, this, "#F5F5F5", P.BORDER, 10, P.GOLD, "#FFFFFF", P.GOLD, "#A82E05")
         }
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
             setTextColor(col(P.MUTED))
             setTextColor(col(P.TEXT))
-            tvFocus(c, this, "#29445E", "#7691AD", 10, P.TEXT)
+            tvFocus(c, this, "#F5F5F5", P.BORDER, 10, P.TEXT, "#FFFFFF", P.GOLD, "#A82E05")
         }
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.apply {
             setTextColor(col(P.MINT))
-            tvFocus(c, this, "#29445E", "#7691AD", 10, P.MINT)
+            tvFocus(c, this, "#F5F5F5", P.BORDER, 10, P.MINT, "#FFFFFF", P.GOLD, "#A82E05")
         }
     }
 
@@ -1265,9 +1267,9 @@ internal object XtreamProfileSettings {
         val hero = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 18), dp(context, 17), dp(context, 18), dp(context, 17))
-            background = panel(context, "#172A3F", "#38516B", 18)
+            background = panel(context, "#F7F7F7", P.BORDER, 18)
         }
-        hero.addView(txt(context, "NEON  /  XTREAM IPTV", 11f, P.MINT, true))
+        hero.addView(txt(context, "NEON  /  XTREAM IPTV", 11f, P.GOLD, true))
         hero.addView(txt(context, "Profiller ve Ayarlar", 23f, P.TEXT, true).apply {
             setPadding(0, dp(context, 5), 0, dp(context, 4))
         })
@@ -1278,7 +1280,7 @@ internal object XtreamProfileSettings {
         val activePanel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
-            background = panel(context, "#142C38", "#36796F", 16)
+            background = panel(context, "#EAF2EA", "#7BA57D", 16)
         }
         if (active != null) {
             val line = LinearLayout(context).apply {
@@ -1287,7 +1289,7 @@ internal object XtreamProfileSettings {
             }
             line.addView(txt(context, active.name, 17f, P.TEXT, true),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            line.addView(chip(context, "AKTİF", "#24584F", P.MINT))
+            line.addView(chip(context, "AKTİF", "#DDEBDD", P.MINT))
             activePanel.addView(line)
             activePanel.addView(txt(context, runCatching { URI(active.server).host }.getOrNull().orEmpty(), 13f, P.MUTED)
                 .apply { setPadding(0, dp(context, 7), 0, dp(context, 3)) })
@@ -1310,8 +1312,8 @@ internal object XtreamProfileSettings {
             val card = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
-                background = panel(context, if (isActive) "#142C38" else P.CARD,
-                    if (isActive) "#36796F" else P.BORDER, 15)
+                background = panel(context, if (isActive) "#EAF2EA" else P.CARD,
+                    if (isActive) "#7BA57D" else P.BORDER, 15)
                 // The card is a container: keep D-pad focus on its child action buttons.
                 // The parent used to take focus before "Aktif Et / Yönet / Sil", making
                 // those buttons unreachable with some Android TV remotes.
@@ -1329,7 +1331,7 @@ internal object XtreamProfileSettings {
             }
             line.addView(txt(context, profile.name, 16f, P.TEXT, true),
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            if (isActive) line.addView(chip(context, "AKTİF", "#24584F", P.MINT))
+            if (isActive) line.addView(chip(context, "AKTİF", "#DDEBDD", P.MINT))
             card.addView(line)
             card.addView(txt(context, runCatching { URI(profile.server).host }.getOrNull().orEmpty(), 12f, P.MUTED)
                 .apply { setPadding(0, dp(context, 5), 0, dp(context, 2)) })
@@ -1377,7 +1379,7 @@ internal object XtreamProfileSettings {
             dialog?.dismiss()
             showM3uManager(context)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
-        body.addView(menuCard(context, "YDK", "Yedekleme / Geri Yükleme", "Profil ve kategori tercihlerini koru", "#9DAFEF") {
+        body.addView(menuCard(context, "YDK", "Yedekleme / Geri Yükleme", "Profil ve kategori tercihlerini koru", P.GOLD) {
             dialog?.dismiss()
             showBackupRestore(context)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
@@ -1391,7 +1393,7 @@ internal object XtreamProfileSettings {
             dialog?.dismiss()
             XtreamSecureSync.showSettings(context)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
-        body.addView(menuCard(context, "TEST", "Akıllı Kanal Kontrolü", "Yayınları ve eksik logoları kontrol et", "#E69C77") {
+        body.addView(menuCard(context, "TEST", "Akıllı Kanal Kontrolü", "Yayınları ve eksik logoları kontrol et", P.GOLD) {
             dialog?.dismiss()
             XtreamSmartChannelSettings.show(context)
         })
@@ -1420,7 +1422,7 @@ internal object XtreamProfileSettings {
         val hero = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 17), dp(context, 16), dp(context, 17), dp(context, 16))
-            background = panel(context, "#172A3F", "#38516B", 18)
+            background = panel(context, "#F7F7F7", P.BORDER, 18)
         }
         hero.addView(txt(context, "PROFİL YÖNETİMİ", 11f, P.MINT, true))
         hero.addView(txt(context, profile.name, 21f, P.TEXT, true).apply {
@@ -1527,7 +1529,7 @@ internal object XtreamProfileSettings {
             textSize = 18f
             setSingleLine(true)
             setPadding(dp(context, 14), dp(context, 12), dp(context, 14), dp(context, 12))
-            tvFocus(context, this, "#101D2B", "#607A95", 10, P.TEXT)
+            tvFocus(context, this, P.ALT, P.BORDER, 10, P.TEXT)
         }
         AlertDialog.Builder(context)
             .setTitle("TV aktarım kodu")
@@ -1764,12 +1766,12 @@ internal object XtreamProfileSettings {
             val content = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(px(16), px(8), px(16), px(8))
-                setBackgroundColor(Color.parseColor("#111923"))
+                setBackgroundColor(Color.parseColor("#E7E7E7"))
             }
             val hint = TextView(context).apply {
                 text = "İşaretli kategoriler ana sayfada görünür. Xtream kategori ayarları yalnızca " + (profileName ?: "aktif") + " profiline uygulanır; M3U grupları ortaktır. Kanallar silinmez."
                 textSize = 14f
-                setTextColor(Color.parseColor("#D7E0EA"))
+                setTextColor(Color.parseColor("#555555"))
                 setPadding(px(4), px(8), px(4), px(16))
             }
             content.addView(
@@ -1791,8 +1793,8 @@ internal object XtreamProfileSettings {
                 isAllCaps = false
                 isFocusable = true
                 minHeight = px(48)
-                setTextColor(Color.parseColor("#10231F"))
-                tvFocus(context, this, "#24584F", "#55D6BE", 12, "#10231F")
+                setTextColor(Color.parseColor("#8A2E0A"))
+                tvFocus(context, this, "#FFE7DC", P.GOLD, 12, "#8A2E0A", "#FFFFFF", P.GOLD, "#A82E05")
                 setOnClickListener {
                     checkboxes.forEach { it.isChecked = true }
                     Toast.makeText(
@@ -1807,8 +1809,8 @@ internal object XtreamProfileSettings {
                 isAllCaps = false
                 isFocusable = true
                 minHeight = px(48)
-                setTextColor(Color.WHITE)
-                tvFocus(context, this, "#512E36", "#E47A78", 12, "#FFFFFF")
+                setTextColor(Color.parseColor("#B23A32"))
+                tvFocus(context, this, "#FBE9E8", "#D78A84", 12, "#B23A32", "#FFFFFF", P.GOLD, "#A82E05")
                 setOnClickListener {
                     checkboxes.forEach { it.isChecked = false }
                     Toast.makeText(
@@ -1846,8 +1848,8 @@ internal object XtreamProfileSettings {
                     isChecked = entry.key !in hiddenBefore
                     isFocusable = true
                     isClickable = true
-                    buttonTintList = ColorStateList.valueOf(Color.parseColor("#F4BF54"))
-                    tvFocus(context, this, "#172536", "#60778F", 10)
+                    buttonTintList = ColorStateList.valueOf(Color.parseColor("#F04408"))
+                    tvFocus(context, this, "#F1F1F1", P.BORDER, 10)
                     minWidth = px(48)
                     minHeight = px(48)
                     contentDescription = entry.value
@@ -1857,7 +1859,7 @@ internal object XtreamProfileSettings {
                 val label = TextView(context).apply {
                     text = entry.value
                     textSize = 16f
-                    setTextColor(Color.parseColor("#F5F7FA"))
+                    setTextColor(Color.parseColor("#333333"))
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     setPadding(px(4), px(10), px(8), px(10))
                     isFocusable = false
@@ -1866,9 +1868,9 @@ internal object XtreamProfileSettings {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     setPadding(px(10), px(3), px(8), px(3))
-                    val rowFill = if (index % 2 == 0) "#1A2532" else "#202C3A"
-                    background = panel(context, rowFill, "#3A5068", 11)
-                    tvFocus(context, this, rowFill, "#3A5068", 11)
+                    val rowFill = if (index % 2 == 0) "#F7F7F7" else "#ECECEC"
+                    background = panel(context, rowFill, P.BORDER, 11)
+                    tvFocus(context, this, rowFill, P.BORDER, 11)
                     isClickable = true
                     contentDescription = entry.value
                     setOnClickListener { checkbox.isChecked = !checkbox.isChecked }
@@ -1913,8 +1915,8 @@ internal object XtreamProfileSettings {
 
             dialog.setOnShowListener {
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-                    setTextColor(Color.parseColor("#F4BF54"))
-                    tvFocus(context, this, "#263B51", "#7D91A8", 10, "#F4BF54")
+                    setTextColor(Color.parseColor("#F04408"))
+                    tvFocus(context, this, "#F5F5F5", P.BORDER, 10, P.GOLD, "#FFFFFF", P.GOLD, "#A82E05")
                     setOnClickListener {
                         val currentKeys = keys.toSet()
                         val hidden = hiddenBefore.filterNot { it in currentKeys }.toMutableSet()
@@ -1931,8 +1933,8 @@ internal object XtreamProfileSettings {
                     }
                 }
                 dialog.getButton(AlertDialog.BUTTON_NEGATIVE).apply {
-                    setTextColor(Color.parseColor("#A8B3C5"))
-                    tvFocus(context, this, "#263B51", "#7D91A8", 10, "#A8B3C5")
+                    setTextColor(Color.parseColor("#666666"))
+                    tvFocus(context, this, "#F5F5F5", P.BORDER, 10, P.MUTED, "#FFFFFF", P.GOLD, "#A82E05")
                 }
             }
             dialog.show()
@@ -3167,9 +3169,9 @@ internal object XtreamProfileSettings {
         val hero = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(context, 17), dp(context, 16), dp(context, 17), dp(context, 16))
-            background = panel(context, "#172A3F", "#38516B", 18)
+            background = panel(context, "#F7F7F7", P.BORDER, 18)
         }
-        hero.addView(txt(context, "NEON  /  PROFİL", 11f, P.MINT, true))
+        hero.addView(txt(context, "NEON  /  PROFİL", 11f, P.GOLD, true))
         hero.addView(txt(context, if (existing == null) "Yeni IPTV Profili" else "Profili Düzenle",
             22f, P.TEXT, true).apply { setPadding(0, dp(context, 5), 0, dp(context, 4)) })
         hero.addView(txt(context,
