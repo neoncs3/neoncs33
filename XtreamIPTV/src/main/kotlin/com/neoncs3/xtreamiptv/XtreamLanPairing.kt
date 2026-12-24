@@ -134,14 +134,14 @@ internal object XtreamLanPairing {
             setPadding(dp(context, 22), dp(context, 18), dp(context, 22), dp(context, 12))
             background = GradientDrawable().apply {
                 cornerRadius = dp(context, 18).toFloat()
-                setColor(Color.rgb(13, 25, 39))
-                setStroke(dp(context, 1), Color.rgb(61, 88, 112))
+                setColor(Color.rgb(23, 23, 23))
+                setStroke(dp(context, 1), Color.rgb(73, 73, 73))
             }
         }
         content.addView(TextView(context).apply {
             text = "TELEFONDAN TV'YE GÜVENLİ AKTARIM"
             textSize = 17f
-            setTextColor(Color.rgb(241, 185, 90))
+            setTextColor(Color.rgb(240, 68, 8))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-1, -2))
@@ -149,7 +149,7 @@ internal object XtreamLanPairing {
         content.addView(TextView(context).apply {
             text = "Telefon ve TV aynı Wi-Fi ağında olmalı. Telefonda tarayıcının adres çubuğuna aşağıdaki TV adresini yaz."
             textSize = 13f
-            setTextColor(Color.rgb(222, 231, 240))
+            setTextColor(Color.rgb(255, 255, 255))
             gravity = Gravity.CENTER
             setPadding(0, dp(context, 10), 0, dp(context, 12))
         }, LinearLayout.LayoutParams(-1, -2))
@@ -157,14 +157,14 @@ internal object XtreamLanPairing {
         content.addView(TextView(context).apply {
             text = link
             textSize = 18f
-            setTextColor(Color.rgb(255, 239, 207))
+            setTextColor(Color.rgb(255, 255, 255))
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             gravity = Gravity.CENTER
             setTextIsSelectable(true)
             setPadding(dp(context, 8), dp(context, 15), dp(context, 8), dp(context, 15))
             background = GradientDrawable().apply {
                 cornerRadius = dp(context, 10).toFloat()
-                setColor(Color.rgb(27, 44, 62))
+                setColor(Color.rgb(36, 36, 36))
                 setStroke(dp(context, 2), Color.rgb(241, 185, 90))
             }
         }, LinearLayout.LayoutParams(-1, -2))
@@ -172,7 +172,7 @@ internal object XtreamLanPairing {
         content.addView(TextView(context).apply {
             text = "TEK KULLANIMLIK 14 RAKAMLI KOD"
             textSize = 11f
-            setTextColor(Color.rgb(157, 175, 197))
+            setTextColor(Color.rgb(189, 189, 189))
             gravity = Gravity.CENTER
             setPadding(0, dp(context, 12), 0, dp(context, 3))
         }, LinearLayout.LayoutParams(-1, -2))
@@ -190,7 +190,7 @@ internal object XtreamLanPairing {
         content.addView(TextView(context).apply {
             text = "Telefonda XtreamIPTV > Yedekleme / Geri Yükleme > “Telefonla TV'ye gönder • Şifreli yedek” seçeneğini aç ve bu kodu gir. Şifreli yedek panoya kopyalanır. Sonra telefondaki tarayıcıda yukarıdaki TV adresini açıp yedeği yapıştır ve gönder.\n\nKod 3 dakika geçerlidir. Beş yanlış denemeden sonra aktarım kapanır. TV'deki kayıtlar yalnızca ekrandaki son onaydan sonra değişir."
             textSize = 12f
-            setTextColor(Color.rgb(174, 190, 207))
+            setTextColor(Color.rgb(189, 189, 189))
             gravity = Gravity.CENTER
             setPadding(0, dp(context, 10), 0, dp(context, 4))
         }, LinearLayout.LayoutParams(-1, -2))
@@ -212,7 +212,7 @@ internal object XtreamLanPairing {
                 isFocusableInTouchMode = true
             }
         }
-        dialog.show()
+        XtreamDialogTheme.show(context, dialog)
         main.postDelayed(timeout, SESSION_MS)
 
         Thread({
@@ -272,7 +272,7 @@ internal object XtreamLanPairing {
                 }
             }
             .setNegativeButton("Vazgeç", null)
-            .show()
+            .create().also { XtreamDialogTheme.show(context, it) }
     }
 
     private fun handleRequest(socket: Socket, pin: String, attempts: AtomicInteger): ReceivedBackup? {
