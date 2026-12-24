@@ -1222,6 +1222,7 @@ internal object XtreamProfileSettings {
     }
     private fun showSized(c: Context, dialog: AlertDialog) {
         XtreamDialogTheme.show(c, dialog)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         val m = c.resources.displayMetrics
         dialog.window?.setLayout((m.widthPixels * .94f).toInt().coerceAtMost(dp(c, 760)), (m.heightPixels * .9f).toInt())
     }
