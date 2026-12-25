@@ -59,7 +59,9 @@ internal object XtreamDialogTheme {
             } else {
                 shape(context, normalFill, normalBorder, 1, 11)
             }
-            // Clear Android theme tint so it cannot cover the custom focus border.\n            button.backgroundTintList = null\n            button.setTextColor(Color.parseColor(if (focused) WHITE else normalText))
+            // Clear Android theme tint so it cannot cover the custom focus border.
+            button.backgroundTintList = null
+            button.setTextColor(Color.parseColor(if (focused) WHITE else normalText))
         }
 
         button.setOnFocusChangeListener { _, focused -> paint(focused) }
@@ -115,5 +117,9 @@ internal object XtreamDialogTheme {
     fun show(context: Context, dialog: AlertDialog) {
         dialog.show()
         styleVisible(context, dialog)
+        // Reapply after the footer has completed attaching to the dialog window.
+        dialog.window?.decorView?.post {
+            if (dialog.isShowing) styleVisible(context, dialog)
+        }
     }
 }
