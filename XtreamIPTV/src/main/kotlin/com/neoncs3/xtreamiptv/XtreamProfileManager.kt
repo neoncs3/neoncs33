@@ -1382,10 +1382,6 @@ internal object XtreamProfileSettings {
             dialog?.dismiss()
             XtreamSecureSync.showSettings(context)
         }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(context, 8) })
-        body.addView(menuCard(context, "TEST", "Akıllı Kanal Kontrolü", "Yayınları ve eksik logoları kontrol et", P.GOLD) {
-            dialog?.dismiss()
-            XtreamSmartChannelSettings.show(context)
-        })
 
         val scroll = ScrollView(context).apply {
             isFillViewport = true
