@@ -442,20 +442,36 @@ class XtreamIPTVProvider : MainAPI() {
         action
     )
 
-    private fun decodeEpgText(raw: String): String {
+    /**
+     * Some IPTV panels Base64-encode EPG text and, less commonly, channel/category
+     * labels. Validate the decoded UTF-8 as readable Unicode instead of ASCII:
+     * Turkish and other non-English letters are valid text, not binary noise.
+     */
+    private fun decodeProviderText(raw: String): String {
         val value = raw.trim()
-        if (value.isBlank()) return ""
+        if (value.isBlank()) return value
+
+        val compact = value.filterNot { it.isWhitespace() }
+        if (compact.length < 8 || !compact.all { it in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=_-" }) {
+            return value
+        }
 
         val decoded = listOf(Base64.DEFAULT, Base64.URL_SAFE)
-            .mapNotNull { flag ->
+            .firstNotNullOfOrNull { flag ->
                 runCatching {
-                    String(Base64.decode(value, flag), Charsets.UTF_8).trim()
+                    val bytes = Base64.decode(compact, flag)
+                    val candidate = String(bytes, Charsets.UTF_8).trim()
+                    if (candidate.isBlank() || '\uFFFD' in candidate) return@runCatching null
+
+                    val readable = candidate.count {
+                        !Character.isISOControl(it) || it == '\n' || it == '\r' || it == '\t'
+                    }
+                    val lettersAndDigits = candidate.count { it.isLetterOrDigit() }
+                    val length = candidate.length.coerceAtLeast(1)
+                    if (readable.toDouble() / length >= 0.92 &&
+                        lettersAndDigits.toDouble() / length >= 0.35
+                    ) candidate else null
                 }.getOrNull()
-            }
-            .firstOrNull { candidate ->
-                candidate.isNotBlank() && candidate.any { it.isLetterOrDigit() } &&
-                    candidate.count { it.code in 32..126 || it == '\n' || it == '\r' || it == '\t' }
-                        .toDouble() / candidate.length.coerceAtLeast(1) >= 0.92
             }
 
         return decoded ?: value
@@ -760,9 +776,9 @@ class XtreamIPTVProvider : MainAPI() {
         val programmes = buildList {
             for (index in 0 until listings.length()) {
                 val item = listings.optJSONObject(index) ?: continue
-                val title = decodeEpgText(jsonText(item, "title", "name", "program_title"))
+                val title = decodeProviderText(jsonText(item, "title", "name", "program_title"))
                 if (title.isBlank()) continue
-                val description = decodeEpgText(
+                val description = decodeProviderText(
                     jsonText(item, "description", "desc", "program_description")
                 )
                 val start = epgTimestamp(
@@ -893,7 +909,7 @@ class XtreamIPTVProvider : MainAPI() {
         for (i in 0 until categories.length()) {
             val category = categories.optJSONObject(i) ?: continue
             val id = jsonText(category, "category_id", "categoryId", "id")
-            val title = jsonText(category, "category_name", "categoryName", "name", "title")
+            val title = decodeProviderText(jsonText(category, "category_name", "categoryName", "name", "title"))
             if (id.isNotBlank() && title.isNotBlank()) output[id] = title
         }
         return output
@@ -907,7 +923,7 @@ class XtreamIPTVProvider : MainAPI() {
         val id = jsonText(item, "stream_id", "id")
         if (id.isBlank() || !id.matches(Regex("[A-Za-z0-9_-]+"))) return null
 
-        val title = jsonText(item, "name", "title")
+        val title = decodeProviderText(jsonText(item, "name", "title"))
             .ifBlank { (fallbackCategory?.plus(" ") ?: "Kanal ") + id }
         val poster = jsonText(item, "stream_icon", "cover", "logo")
             .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
@@ -955,7 +971,7 @@ class XtreamIPTVProvider : MainAPI() {
         for (index in 0 until categories.length()) {
             val item = categories.optJSONObject(index) ?: continue
             val id = jsonText(item, "category_id", "categoryId", "id")
-            val name = jsonText(item, "category_name", "categoryName", "name", "title")
+            val name = decodeProviderText(jsonText(item, "category_name", "categoryName", "name", "title"))
             if (id.isNotBlank() && name.isNotBlank()) values[id] = name
         }
         return values.entries.map { it.key to it.value }
@@ -1110,14 +1126,16 @@ class XtreamIPTVProvider : MainAPI() {
             if (!seenStreamIds.add(streamId)) continue
 
             val categoryId = jsonText(item, "category_id", "categoryId")
-            val inlineCategory = jsonText(
-                item,
-                "category_name",
-                "categoryName",
-                "category_title",
-                "group-title",
-                "group",
-                "category"
+            val inlineCategory = decodeProviderText(
+                jsonText(
+                    item,
+                    "category_name",
+                    "categoryName",
+                    "category_title",
+                    "group-title",
+                    "group",
+                    "category"
+                )
             )
             val category = categoryNames[categoryId]
                 ?: inlineCategory.takeIf { it.isNotBlank() }
@@ -1258,7 +1276,7 @@ class XtreamIPTVProvider : MainAPI() {
             if (items != null) {
                 for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
-                    val title = jsonText(item, "name", "title")
+                    val title = decodeProviderText(jsonText(item, "name", "title"))
                     if (title.contains(q, ignoreCase = true)) {
                         createSearchResponse(profile, item)?.let(results::add)
                     }
