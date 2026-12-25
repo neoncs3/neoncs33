@@ -66,7 +66,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://dizimag.best",
-        "bytes": 5311,
+        "bytes": 5402,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -98,7 +98,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://www.hdfilmdiziizle.com",
-        "bytes": 5271,
+        "bytes": 5372,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -140,7 +140,7 @@
         "anti_bot_blocked": false,
         "status_code": 200,
         "final_url": "https://tvdiziler.tv",
-        "bytes": 81947,
+        "bytes": 81909,
         "title": "Dizi izle, Yerli ve Full HD Diziler, Dizi Seyret | TvDiziler.tv",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -321,7 +321,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://dramadizilerim1.com",
-        "bytes": 5471,
+        "bytes": 5561,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -379,7 +379,7 @@
         "anti_bot_blocked": false,
         "status_code": 200,
         "final_url": "https://www.hdfilmcehennemi2.biz",
-        "bytes": 276816,
+        "bytes": 276817,
         "title": "hdfilmcehennemi2 | Türkçe Dublaj Full HD Kalite Film izle",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -421,8 +421,8 @@
         "anti_bot_blocked": false,
         "status_code": 200,
         "final_url": "https://jetfilmizle.uk",
-        "bytes": 213037,
-        "title": "JetFilmizle - Film İzle, Türkçe Dublaj, Altyazılı ve Yerli Filmler",
+        "bytes": 213142,
+        "title": "Film izle - Türkçe Dublaj &amp; Altyazılı Full HD | JetFilmizle",
         "media_hints": 0,
         "iframe_hints": 0,
         "error": null
@@ -492,7 +492,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://shortizle.com",
-        "bytes": 5309,
+        "bytes": 5394,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -576,7 +576,7 @@
         "anti_bot_blocked": true,
         "status_code": 403,
         "final_url": "https://webdramaturkey2.com",
-        "bytes": 5322,
+        "bytes": 5417,
         "title": "Just a moment...",
         "media_hints": 0,
         "iframe_hints": 0,
@@ -595,6 +595,19 @@
       "source": "WebDramaTurkey/src/main/kotlin/com/neoncs3/WebDramaTurkey.kt"
     },
     {
+      "provider": "XStreamIPTVApp",
+      "status": "yellow",
+      "domain": "",
+      "configured_domain": "",
+      "live_domain": "",
+      "live": {
+        "ok": false,
+        "anti_bot_blocked": false,
+        "error": "NeonMainAPI provider source bulunamadı"
+      },
+      "pipelines": {}
+    },
+    {
       "provider": "XtreamIPTV",
       "status": "yellow",
       "domain": "",
@@ -609,6 +622,6 @@
     }
   ],
   "green": 7,
-  "yellow": 21,
+  "yellow": 22,
   "red": 0
 }

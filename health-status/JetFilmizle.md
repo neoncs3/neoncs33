@@ -8,7 +8,7 @@ HTTP: ✅ 200
 
 Anti-bot engeli: hayır
 
-Sayfa başlığı: JetFilmizle - Film İzle, Türkçe Dublaj, Altyazılı ve Yerli Filmler
+Sayfa başlığı: Film izle - Türkçe Dublaj &amp; Altyazılı Full HD | JetFilmizle
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
