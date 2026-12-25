@@ -911,7 +911,6 @@ class XtreamIPTVProvider : MainAPI() {
             .ifBlank { (fallbackCategory?.plus(" ") ?: "Kanal ") + id }
         val poster = jsonText(item, "stream_icon", "cover", "logo")
             .takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
-            ?: XtreamSmartChannelStore.logoOverride(appContext, profile.id, id)
             ?: fallbackPosterUrl(title, fallbackCategory ?: "Canlı TV")
         val extension = jsonText(item, "container_extension")
             .ifBlank { "ts" }
@@ -934,34 +933,6 @@ class XtreamIPTVProvider : MainAPI() {
         routeCache[lookupUrl] = route
 
         return newLiveSearchResponse(title, lookupUrl, TvType.Live) {
-            posterUrl = poster
-        }
-    }
-
-    private fun createFavoriteResponse(favorite: XtreamSmartFavorite): SearchResponse? {
-        if (favorite.kind == "m3u") {
-            val channel = XtreamM3uStore.all(appContext)
-                .firstOrNull { it.id == favorite.m3uChannelId } ?: return null
-            return createManualM3uResponse(channel)
-        }
-        if (favorite.kind != "xtream") return null
-        val profile = XtreamProfileStore.byId(appContext, favorite.profileId) ?: return null
-        val extension = favorite.extension.ifBlank { "ts" }
-        val poster = favorite.logo.takeIf { it.isNotBlank() }
-            ?: XtreamSmartChannelStore.logoOverride(appContext, profile.id, favorite.streamId)
-            ?: fallbackPosterUrl(favorite.name, "Favoriler")
-        val lookupUrl = routeLookupUrl(profile, favorite.streamId, extension)
-        routeCache[lookupUrl] = Route(
-            profileId = profile.id,
-            kind = "live",
-            id = favorite.streamId,
-            extension = extension,
-            title = favorite.name,
-            poster = poster,
-            directSource = favorite.directSource,
-            epgId = favorite.epgId
-        )
-        return newLiveSearchResponse(favorite.name, lookupUrl, TvType.Live) {
             posterUrl = poster
         }
     }
@@ -1281,11 +1252,6 @@ class XtreamIPTVProvider : MainAPI() {
                 rows.add(0, HomePageList("⏱ Son İzlenen 10 Kanal", recentItems, false))
             }
 
-            val favoriteItems = XtreamSmartChannelStore.all(appContext)
-                .mapNotNull(::createFavoriteResponse)
-            if (favoriteItems.isNotEmpty()) {
-                rows.add(0, HomePageList("★ Favorilerim", favoriteItems, false))
-            }
         }
 
         if (profileError != null) {
@@ -1379,16 +1345,6 @@ class XtreamIPTVProvider : MainAPI() {
             val candidates = linkedMapOf<String, String>()
             candidates[directUrl] = referer
 
-            XtreamSmartChannelSettings.alternativeChannels(appContext, route.title, route.id)
-                .forEach { alternative ->
-                    val alternativeUri = runCatching { URI(alternative.url) }.getOrNull() ?: return@forEach
-                    if (alternativeUri.scheme !in setOf("http", "https") || alternativeUri.host.isNullOrBlank()) return@forEach
-                    candidates.putIfAbsent(
-                        alternative.url,
-                        alternativeUri.scheme + "://" + alternativeUri.authority + "/"
-                    )
-                }
-
             val primary = candidates.entries.firstOrNull() ?: return false
             callback(
                 newExtractorLink(
@@ -1460,16 +1416,6 @@ class XtreamIPTVProvider : MainAPI() {
                 baseReferer
             )
         }
-
-        XtreamSmartChannelSettings.alternativeChannels(appContext, route.title)
-            .forEach { alternative ->
-                val alternativeUri = runCatching { URI(alternative.url) }.getOrNull() ?: return@forEach
-                if (alternativeUri.scheme !in setOf("http", "https") || alternativeUri.host.isNullOrBlank()) return@forEach
-                if (!urls.containsKey(alternative.url)) {
-                    urls[alternative.url] =
-                        alternativeUri.scheme + "://" + alternativeUri.authority + "/"
-                }
-            }
 
         val candidates = urls.entries.map { it.key to it.value }
         val primary = candidates.firstOrNull()
