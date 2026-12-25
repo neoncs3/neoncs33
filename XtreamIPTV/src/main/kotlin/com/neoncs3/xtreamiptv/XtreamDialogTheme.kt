@@ -10,15 +10,15 @@ import android.widget.TextView
 
 /**
  * Shared dark styling for every XStream IPTV settings dialog.
- * Android TV focus is obvious: orange fill, white 4dp outline, white text.
+ * Android TV focus is obvious: blue fill, white 3dp outline, white text.
  */
 internal object XtreamDialogTheme {
     private const val BG = "#111111"
     private const val SURFACE = "#1C1C20"
     private const val SURFACE_ALT = "#161616"
     private const val BORDER = "#2B2C30"
-    private const val ORANGE = "#3D50FA"
-    private const val ORANGE_FOCUSED = "#3D50FA"
+    private const val ACCENT = "#3D50FA"
+    private const val FOCUS_FILL = "#3D50FA"
     private const val WHITE = "#E9EAEE"
     private const val MUTED = "#9BA0A4"
 
@@ -55,11 +55,11 @@ internal object XtreamDialogTheme {
 
         fun paint(focused: Boolean) {
             button.background = if (focused) {
-                shape(context, ORANGE_FOCUSED, WHITE, 4, 11)
+                shape(context, FOCUS_FILL, WHITE, 3, 11)
             } else {
-                shape(context, normalFill, normalBorder, 2, 11)
+                shape(context, normalFill, normalBorder, 1, 11)
             }
-            button.setTextColor(Color.parseColor(if (focused) WHITE else normalText))
+            // Clear Android theme tint so it cannot cover the custom focus border.\n            button.backgroundTintList = null\n            button.setTextColor(Color.parseColor(if (focused) WHITE else normalText))
         }
 
         button.setOnFocusChangeListener { _, focused -> paint(focused) }
@@ -68,13 +68,13 @@ internal object XtreamDialogTheme {
 
     fun styleButtons(context: Context, dialog: AlertDialog) {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.let {
-            styleButton(context, it, ORANGE, ORANGE, WHITE)
+            styleButton(context, it, ACCENT, ACCENT, WHITE)
         }
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.let {
             styleButton(context, it, "#2B2C30", BORDER, WHITE)
         }
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.let {
-            styleButton(context, it, SURFACE_ALT, ORANGE, WHITE)
+            styleButton(context, it, SURFACE_ALT, ACCENT, WHITE)
         }
     }
 
@@ -97,7 +97,7 @@ internal object XtreamDialogTheme {
                     child.background = shape(context, SURFACE_ALT, BORDER, 1, 8)
                     child.setOnFocusChangeListener { view, focused ->
                         view.background = if (focused) {
-                            shape(context, ORANGE_FOCUSED, WHITE, 3, 8)
+                            shape(context, FOCUS_FILL, WHITE, 3, 8)
                         } else {
                             shape(context, SURFACE_ALT, BORDER, 1, 8)
                         }
