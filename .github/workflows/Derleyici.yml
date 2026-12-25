@@ -24,6 +24,7 @@ on:
       - "domain-status/**"
       - "health-status/**"
       - "playback-status/**"
+      - "XStreamIPTVApp/**"
 
 permissions:
   contents: write

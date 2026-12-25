@@ -13,6 +13,7 @@ rootProject.name = "CloudstreamPlugins"
 val disabled = listOf(
     "__Temel",
     "CineStream",
+    "XStreamIPTVApp", // Standalone Android app; not a CloudStream plugin.
 )
 
 File(rootDir, ".").eachDir { dir ->

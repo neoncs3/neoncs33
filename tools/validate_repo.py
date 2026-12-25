@@ -127,7 +127,7 @@ modules = [
     child for child in ROOT.iterdir()
     if child.is_dir()
     and (child / "build.gradle.kts").exists()
-    and child.name != "NeonCore"
+    and child.name not in {"NeonCore", "XStreamIPTVApp"}
 ]
 
 for module in modules:
