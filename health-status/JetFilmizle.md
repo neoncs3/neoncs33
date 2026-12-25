@@ -8,7 +8,7 @@ HTTP: ✅ 200
 
 Anti-bot engeli: hayır
 
-Sayfa başlığı: Film izle - Türkçe Dublaj &amp; Altyazılı Full HD | JetFilmizle
+Sayfa başlığı: JetFilmizle | En iyi 1080p Full HD film sitesi | Film izle
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
