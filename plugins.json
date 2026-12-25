@@ -541,10 +541,10 @@
         "name": "WebDramaTurkey"
     },
     {
-        "fileHash": "sha256-1ae3106191b9a6a3143e355b8ae84687b4931d5eefa13edbefb6387a0ea393f7",
+        "fileHash": "sha256-8fae884ef3178320ec3b4a1e80a4f76f2c98c0fbb5ff1879d913344a0d96c188",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 259397,
+        "fileSize": 227102,
         "status": 1,
         "language": "tr",
         "authors": [
