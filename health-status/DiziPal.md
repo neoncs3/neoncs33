@@ -2,7 +2,7 @@
 
 Kodda kayıtlı domain: https://dizipal1586.com
 
-Son HTTP URL: https://dizipal1613.com
+Son HTTP URL: https://dizipal1614.com
 
 HTTP: ❌ 403
 
