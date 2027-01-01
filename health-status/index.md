@@ -24,7 +24,7 @@ Bu rapor tools/provider_health.py tarafından otomatik güncellenir.
 | **HDFilmCehennemi** | 🟢 | https://www.hdfilmcehennemi2.biz | https://www.hdfilmcehennemi2.biz | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **InatBox** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **JetFilmizle** | 🟢 | https://jetfilmizle.app | https://jetfilmizle.uk | ✅ (200) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
-| **MiniDiziIzle** | 🟡 | https://minidiziizle.com | https://minidiziizle.com | ❌ (403) | 0 / 0 | ✅ | ✅ | ✅ | ✅ |
+| **MiniDiziIzle** | 🟢 | https://minidiziizle.com | https://minidiziizle.com | ✅ (200) | 1 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **NewTVLive** | 🟡 | - | - | ❌ (-) | 0 / 0 | ❌ | ❌ | ❌ | ❌ |
 | **SetFilmIzle** | 🟢 | https://www.setfilmizle.ltd | https://www.setfilmizle.ltd | ✅ (200) | 1 / 0 | ✅ | ✅ | ✅ | ✅ |
 | **Shortizle** | 🟡 | https://shortizle.com | https://shortizle.com | ❌ (403) | 0 / 0 | ❌ | ❌ | ✅ | ✅ |
