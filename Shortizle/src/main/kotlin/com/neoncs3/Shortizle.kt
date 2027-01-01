@@ -5,11 +5,15 @@ import com.lagradost.cloudstream3.utils.*
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import org.json.JSONArray
 import org.json.JSONObject
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.net.URI
 import java.net.URLEncoder
@@ -186,7 +190,7 @@ class Shortizle : NeonMainAPI() {
                 if (item.optString("type", "series").equals("movie", true)) continue
 
                 val detailUrl = mainUrl.trimEnd('/') + "/icerik/" + slug
-                val poster = posterFromMarkup(item.optString("poster_gradient"), base)
+                val poster = posterFromCatalogItem(item, base)
                 NeonMemoryCache.put(
                     "shortizle:title:" + slug,
                     item.toString(),
@@ -299,15 +303,69 @@ class Shortizle : NeonMainAPI() {
             .replace("%2F", "/", ignoreCase = true)
         if (text.isBlank()) return null
 
-        // Shortizle's catalog posters use this stable storage path. The URL can
-        // appear in JSON/JS as an escaped string rather than an img/src attribute.
+        // Shortizle's catalog posters use this storage path, but some site
+        // revisions expose a direct CDN URL or a CSS background instead.
         val pattern = Regex(
-            """(?i)(?:https?:)?//[a-z0-9.-]+(?::\d+)?/storage/posters/[a-z0-9][a-z0-9._-]*\.(?:webp|jpe?g|png)(?:\?[^"'<>\s]*)?|/storage/posters/[a-z0-9][a-z0-9._-]*\.(?:webp|jpe?g|png)(?:\?[^"'<>\s]*)?"""
+            """(?i)(?:https?:)?//[a-z0-9.-]+(?::\d+)?/storage/posters/[a-z0-9][a-z0-9._-]*(?:\.(?:webp|jpe?g|png|avif|gif|bmp))?(?:\?[^"'<>\\s]*)?|/storage/posters/[a-z0-9][a-z0-9._-]*(?:\.(?:webp|jpe?g|png|avif|gif|bmp))?(?:\?[^"'<>\\s]*)?"""
         )
-        return pattern.findAll(text)
+        pattern.findAll(text)
             .mapNotNull { usablePoster(it.value, base) }
             .firstOrNull()
+            ?.let { return it }
+
+        val cssUrl = Regex("""(?i)url\(\s*['"]?([^'")]+)['"]?\s*\)""")
+            .findAll(text)
+            .firstNotNullOfOrNull { usablePoster(it.groupValues[1], base) }
+        if (cssUrl != null) return cssUrl
+
+        return usablePoster(text.trim().trim('"', 0x27.toChar()), base)
     }
+
+    private fun posterFromCatalogValue(
+        value: Any?,
+        base: String,
+        depth: Int = 0
+    ): String? {
+        if (value == null || value == JSONObject.NULL || depth > 5) return null
+
+        return when (value) {
+            is String -> posterFromMarkup(value, base) ?: usablePoster(value.trim(), base)
+
+            is JSONObject -> {
+                val keys = value.keys().asSequence()
+                    .filter {
+                        Regex("""(?i)(poster|cover|thumbnail|thumb|image|artwork|gradient)""")
+                            .containsMatchIn(it)
+                    }
+                    .sortedBy { key ->
+                        when {
+                            key.contains("poster_gradient", true) -> 0
+                            key.contains("poster", true) -> 1
+                            key.contains("cover", true) -> 2
+                            key.contains("thumbnail", true) || key.contains("thumb", true) -> 3
+                            key.contains("image", true) -> 4
+                            else -> 5
+                        }
+                    }
+                    .toList()
+
+                keys.firstNotNullOfOrNull { key ->
+                    posterFromCatalogValue(value.opt(key), base, depth + 1)
+                }
+            }
+
+            is JSONArray -> {
+                (0 until minOf(value.length(), 12)).firstNotNullOfOrNull { index ->
+                    posterFromCatalogValue(value.opt(index), base, depth + 1)
+                }
+            }
+
+            else -> null
+        }
+    }
+
+    private fun posterFromCatalogItem(item: JSONObject, base: String): String? =
+        posterFromCatalogValue(item, base)
 
     private fun posterFrom(anchor: Element, base: String): String? {
         val targetUrl = absolute(anchor.attr("href"), base) ?: return null
@@ -323,8 +381,9 @@ class Shortizle : NeonMainAPI() {
             val nodes = buildList {
                 add(root)
                 addAll(root.select(
-                    "[class*=poster], [class*=cover], [data-poster], [data-poster-url], " +
-                        "[data-cover], [data-thumbnail], img, picture source, source[srcset], " +
+                    "[class*=poster], [class*=cover], [class*=image], [data-poster], [data-poster-url], " +
+                        "[data-poster-gradient], [data-cover], [data-thumbnail], [data-image], " +
+                        "[data-image-url], [data-background-image], img, picture source, source[srcset], " +
                         "[style*=background]"
                 ))
             }.distinct()
@@ -333,11 +392,14 @@ class Shortizle : NeonMainAPI() {
                 val attributes = sequenceOf(
                     node.attr("data-poster"),
                     node.attr("data-poster-url"),
+                    node.attr("data-poster-gradient"),
                     node.attr("data-cover"),
                     node.attr("data-thumbnail"),
                     node.attr("data-thumb"),
                     node.attr("data-image"),
                     node.attr("data-image-url"),
+                    node.attr("data-background-image"),
+                    node.attr("data-image-src"),
                     node.attr("data-original"),
                     node.attr("data-original-src"),
                     node.attr("data-lazy-src"),
@@ -419,45 +481,133 @@ class Shortizle : NeonMainAPI() {
             }
     }
 
+    private fun posterCacheKey(url: String): String =
+        "shortizle:poster:v2:" + url
+
+    private fun withPoster(item: SearchResponse, poster: String): SearchResponse =
+        newTvSeriesSearchResponse(item.name, item.url, TvType.TvSeries) {
+            posterUrl = poster
+            posterHeaders = siteHeaders + ("Referer" to (mainUrl + "/"))
+        }
+
     private suspend fun fillMissingPosters(
         items: List<SearchResponse>,
-        maxDetailLookups: Int = 30,
+        maxDetailLookups: Int = 8,
         preferDetailPosters: Boolean = false,
-        detailTimeoutMs: Long = requestTimeoutMs,
+        detailTimeoutMs: Long = 3_000L,
     ): List<SearchResponse> {
-        // Poster lookups are deliberately bounded: this runs while a catalogue row is
-        // loading and must never stall the whole provider for dozens of 15s requests.
-        var lookupsLeft = maxDetailLookups.coerceAtLeast(0)
-        return items.map { item ->
-            if ((!preferDetailPosters && !item.posterUrl.isNullOrBlank()) || lookupsLeft <= 0) return@map item
+        val candidates = items
+            .filter { preferDetailPosters || it.posterUrl.isNullOrBlank() }
+            .take(maxDetailLookups.coerceAtLeast(0))
+        if (candidates.isEmpty()) return items
 
-            val cacheKey = "shortizle:poster:" + item.url
-            val cached = NeonMemoryCache.get(cacheKey)
-            val poster = if (cached != null) {
-                cached.takeIf { it.isNotBlank() && it != "-" }
-            } else {
-                lookupsLeft--
-                val detail = documentFor(
-                    item.url,
-                    mainUrl + "/",
-                    detailTimeoutMs
-                )
-                val contentRoot = detail?.selectFirst("main, article") ?: detail?.body()
-                val resolved = detail?.let { detailPoster(it, item.url) }
-                    ?: contentRoot?.let { posterFrom(it, item.url) }
-                NeonMemoryCache.put(cacheKey, resolved ?: "-", 3_600_000L)
-                resolved
+        val resolved = mutableMapOf<String, String?>()
+
+        // Resolve detail pages in small parallel batches. This is deliberately
+        // bounded so a category with many missing posters cannot stall the home page.
+        for (batch in candidates.chunked(4)) {
+            val results = coroutineScope {
+                batch.map { item ->
+                    async(Dispatchers.IO) {
+                        val cacheKey = posterCacheKey(item.url)
+                        val cached = NeonMemoryCache.get(cacheKey)
+                        val cachedPoster = cached?.takeIf {
+                            it.isNotBlank() && it != "-"
+                        }
+
+                        if (cachedPoster != null) {
+                            item.url to cachedPoster
+                        } else if (cached == "-") {
+                            item.url to null
+                        } else {
+                            val detail = runCatching {
+                                documentFor(item.url, mainUrl + "/", detailTimeoutMs)
+                            }.getOrNull()
+
+                            val contentRoot = detail?.selectFirst("main, article") ?: detail?.body()
+                            val poster = detail?.let { detailPoster(it, item.url) }
+                                ?: contentRoot?.let { posterFrom(it, item.url) }
+
+                            when {
+                                !poster.isNullOrBlank() ->
+                                    NeonMemoryCache.put(cacheKey, poster, 12 * 60 * 60 * 1000L)
+                                detail != null ->
+                                    NeonMemoryCache.put(cacheKey, "-", 120_000L)
+                                else ->
+                                    NeonMemoryCache.put(cacheKey, "-", 30_000L)
+                            }
+
+                            item.url to poster
+                        }
+                    }
+                }.awaitAll()
             }
 
-            if (poster.isNullOrBlank()) {
+            results.forEach { (url, poster) -> resolved[url] = poster }
+        }
+
+        return items.map { item ->
+            val poster = if (preferDetailPosters || item.posterUrl.isNullOrBlank()) {
+                resolved[item.url] ?: item.posterUrl
+            } else {
+                item.posterUrl
+            }
+
+            if (poster.isNullOrBlank() || poster == item.posterUrl) item else withPoster(item, poster)
+        }
+    }
+
+    private suspend fun completeCatalogPosters(
+        items: List<SearchResponse>,
+        pageUrl: String,
+        existingDocument: Document? = null
+    ): List<SearchResponse> {
+        if (items.none { it.posterUrl.isNullOrBlank() }) return items
+
+        // Inertia records and rendered cards are not always identical. Retry the
+        // ordinary HTML once because it may contain lazy img/srcset or CSS attributes.
+        val htmlCards = runCatching {
+            val document = existingDocument ?: documentFor(
+                pageUrl,
+                timeoutMs = 4_000L,
+                useSharedCacheFallback = false
+            )
+            document?.let { parseCards(it) }.orEmpty()
+        }.getOrDefault(emptyList())
+
+        fun posterMatchKey(raw: String): String =
+            absolute(raw, mainUrl)
+                ?.substringBefore('#')
+                ?.substringBefore('?')
+                ?.trimEnd('/')
+                .orEmpty()
+
+        val htmlPosters = htmlCards
+            .mapNotNull { card ->
+                card.posterUrl?.takeIf { it.isNotBlank() }
+                    ?.let { posterMatchKey(card.url) to it }
+            }
+            .toMap()
+
+        val merged = items.map { item ->
+            if (!item.posterUrl.isNullOrBlank()) {
                 item
             } else {
-                newTvSeriesSearchResponse(item.name, item.url, TvType.TvSeries) {
-                    posterUrl = poster
-                    posterHeaders = siteHeaders + ("Referer" to (mainUrl + "/"))
+                val poster = htmlPosters[posterMatchKey(item.url)]
+                if (poster.isNullOrBlank()) {
+                    item
+                } else {
+                    NeonMemoryCache.put(posterCacheKey(item.url), poster, 12 * 60 * 60 * 1000L)
+                    withPoster(item, poster)
                 }
             }
         }
+
+        return fillMissingPosters(
+            merged,
+            maxDetailLookups = 8,
+            detailTimeoutMs = 3_000L
+        )
     }
 
     private fun parseCards(document: Document): List<SearchResponse> {
@@ -486,7 +636,7 @@ class Shortizle : NeonMainAPI() {
         val inertia = inertiaPageFor(url)
         val titleData = inertia?.optJSONObject("props")?.optJSONObject("titles")
         if (inertia != null && titleData != null) {
-            val items = parseInertiaCards(inertia, url)
+            val items = completeCatalogPosters(parseInertiaCards(inertia, url), url)
             return newHomePageResponse(
                 request.name,
                 items,
@@ -502,7 +652,7 @@ class Shortizle : NeonMainAPI() {
             useSharedCacheFallback = false
         ) ?: return newHomePageResponse(request.name, emptyList(), false)
 
-        val items = parseCards(document)
+        val items = completeCatalogPosters(parseCards(document), url, document)
         val lastPage = document.select("a[href*='page=']")
             .mapNotNull { anchor ->
                 Regex("""[?&]page=(\d+)""")
@@ -728,6 +878,12 @@ class Shortizle : NeonMainAPI() {
                     .find(node.attr("style"))?.groupValues?.getOrNull(1)
                 add(background)
             }
+            document.select("script[type*=json], script:not([src])").take(12).forEach { script ->
+                val raw = script.data().ifBlank { script.html() }
+                add(posterFromMarkup(raw, detailUrl))
+                add(runCatching { JSONObject(raw) }.getOrNull()
+                    ?.let { posterFromCatalogItem(it, detailUrl) })
+            }
         }
         return candidates.firstNotNullOfOrNull { usablePoster(it, detailUrl) }
             ?: posterFromMarkup(document.html(), detailUrl)
@@ -792,7 +948,7 @@ class Shortizle : NeonMainAPI() {
             episodeCount <= 0
         ) return null
 
-        val poster = posterFromMarkup(item.optString("poster_gradient"), detailUrl)
+        val poster = posterFromCatalogItem(item, detailUrl)
         val episodes = (1..episodeCount).map { number ->
             val watchUrl = mainUrl.trimEnd('/') + "/watch/" + slug + "/1/" + number
             newEpisode(watchUrl + "||" + detailUrl) {
