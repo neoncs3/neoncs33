@@ -117,6 +117,9 @@ class MiniDiziIzleProvider : NeonMainAPI() {
 
     private fun cleanTitle(raw: String?): String =
         raw.orEmpty()
+            // Kart görselinin alt/title metni çoğu zaman "Dizi adı afişi" oluyor.
+            // Bu ifade dizi adının parçası değil; yalnızca sonda geçtiğinde temizle.
+            .replace(Regex("""(?i)\s*(?:dizi\s*)?afişi?\s*$"""), "")
             .replace(Regex("""(?i)\s*(?:izle|watch)\s*$"""), "")
             .replace(Regex("""(?i)\s*(?:türkçe\s*)?(?:dublaj|altyazılı)\s*izle\s*$"""), "")
             .replace(Regex("""\s+"""), " ")
