@@ -344,7 +344,8 @@ class Shortizle : NeonMainAPI() {
             is String -> posterFromMarkup(value, base)
 
             is JSONObject -> {
-                val keys = value.keys().asSequence()
+                val allKeys = value.keys().asSequence().toList()
+                val imageKeys = allKeys
                     .filter {
                         Regex("""(?i)(poster|cover|thumbnail|thumb|image|artwork|gradient)""")
                             .containsMatchIn(it)
@@ -359,9 +360,14 @@ class Shortizle : NeonMainAPI() {
                             else -> 5
                         }
                     }
-                    .toList()
-
-                keys.firstNotNullOfOrNull { key ->
+                // Detail Inertia payloads wrap the title under props/title/data.
+                // Traverse those structural containers too, otherwise a valid
+                // poster nested below "props" would be invisible to the fallback.
+                val containers = allKeys.filter {
+                    Regex("""(?i)^(props|title|titles|data|item|detail|content|result|page|series|media|meta)$""")
+                        .containsMatchIn(it)
+                }
+                (imageKeys + containers).distinct().firstNotNullOfOrNull { key ->
                     posterFromCatalogValue(value.opt(key), base, depth + 1)
                 }
             }
