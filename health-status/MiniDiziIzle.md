@@ -1,16 +1,16 @@
-# 🟢 MiniDiziIzle
+# 🟡 MiniDiziIzle
 
 Kodda kayıtlı domain: https://minidiziizle.com
 
 Son HTTP URL: https://minidiziizle.com
 
-HTTP: ✅ 200
+HTTP: ❌ 403
 
-Anti-bot engeli: hayır
+Anti-bot engeli: evet
 
-Sayfa başlığı: Türkçe Dublaj ve Altyazılı Ücretsiz Diziler | Mini Dizi İzle
+Sayfa başlığı: Just a moment...
 
-Canlı medya ipucu: 1 media URL, 0 iframe
+Canlı medya ipucu: 0 media URL, 0 iframe
 
 Not: Bu rapor kaynak kodunun yapısını ve site HTTP erişimini ölçer; gerçek oynatma sonucu değildir. Gerçek oynatma için playback-status/latest.md raporunu inceleyin.
 
