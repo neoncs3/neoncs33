@@ -326,7 +326,7 @@ class Shortizle : NeonMainAPI() {
             candidate.startsWith("storage/", true) ||
             candidate.startsWith("uploads/", true) ||
             candidate.startsWith("images/", true) ||
-            Regex("""(?i)^[^\\s"'<>]+\\.(?:webp|jpe?g|png|avif|gif|bmp)(?:[?#].*)?$""")
+            Regex("""(?i)^[^\s"'<>]+\.(?:webp|jpe?g|png|avif|gif|bmp)(?:[?#].*)?$""")
                 .containsMatchIn(candidate)
 
         return if (looksLikeUrl) usablePoster(candidate, base) else null
