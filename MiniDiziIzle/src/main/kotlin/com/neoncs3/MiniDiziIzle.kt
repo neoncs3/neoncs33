@@ -743,14 +743,14 @@ class MiniDiziIzleProvider : NeonMainAPI() {
         }
     }
 
-    private fun extractSubtitles(
+    private suspend fun extractSubtitles(
         document: Document,
         base: String,
         subtitleCallback: (SubtitleFile) -> Unit,
     ) {
         val seen = hashSetOf<String>()
 
-        fun addSubtitle(raw: String?, label: String?) {
+        suspend fun addSubtitle(raw: String?, label: String?) {
             val url = absolute(raw, base) ?: return
             val path = url.substringBefore('?').lowercase()
             if (!(path.endsWith(".vtt") || path.endsWith(".srt") ||
@@ -759,11 +759,10 @@ class MiniDiziIzleProvider : NeonMainAPI() {
             ) return
             if (!seen.add(url)) return
             val language = label?.trim().takeUnless { it.isNullOrBlank() } ?: "Türkçe"
-            runCatching {
-                subtitleCallback(newSubtitleFile(language, url) {
-                    headers = playbackHeaders + ("Referer" to base)
-                })
+            val subtitle = newSubtitleFile(language, url) {
+                headers = playbackHeaders + ("Referer" to base)
             }
+            subtitleCallback(subtitle)
         }
 
         document.select("track[src], track[data-src], track[data-subtitle]")
