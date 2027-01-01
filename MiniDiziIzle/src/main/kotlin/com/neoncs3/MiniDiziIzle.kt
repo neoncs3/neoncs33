@@ -497,13 +497,14 @@ class MiniDiziIzleProvider : NeonMainAPI() {
             language?.let { add("Dil: $it") }
         }.distinct().joinToString("\n\n").takeIf { it.isNotBlank() }
 
-        return newTvSeriesLoadResponse(title, pageUrl, TvType.TvSeries, episodes) {
+        val response = newTvSeriesLoadResponse(title, pageUrl, TvType.TvSeries, episodes) {
             posterUrl = poster
             posterHeaders = siteHeaders + ("Referer" to "$mainUrl/")
             this.plot = enrichedPlot
             this.tags = tags
             this.recommendations = recommendations(document, pageUrl)
         }
+        return neonEnrichResponse(response, document, pageUrl)
     }
 
     private fun decodePlayerText(raw: String): String =
@@ -948,6 +949,19 @@ class MiniDiziIzleProvider : NeonMainAPI() {
                 }
                 if (extractorFound) found = true
             }
+        }
+
+        if (!found && candidates.isNotEmpty()) {
+            // Shared NeonCore resolver is the final fallback for player hosts
+            // whose iframe needs a provider-specific extractor.
+            found = neonResolveLinkCandidates(
+                candidates,
+                sourceName = name,
+                subtitleCallback = subtitleCallback,
+                callback = callback,
+                maxDepth = 3,
+                referer = pageUrl,
+            )
         }
 
         if (!found) {
