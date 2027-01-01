@@ -664,21 +664,35 @@ class MiniDiziIzleProvider : NeonMainAPI() {
         val found = linkedSetOf<String>()
 
         document.select(
-            "iframe[src], iframe[data-src], iframe[data-url], iframe[data-embed], " +
-                "video[src], video source[src], source[src], embed[src], " +
+            "iframe[src], iframe[data-src], iframe[data-lazy-src], iframe[data-url], iframe[data-embed], " +
+                "video[src], video[data-src], video source[src], source[src], embed[src], " +
                 "[data-player], [data-player-url], [data-embed], [data-video], " +
-                "[data-src], [data-url], [data-file], [data-hls]"
+                "[data-file], [data-hls]"
         ).forEach { node ->
+            val isPlayerElement = node.normalName() in setOf("iframe", "video", "source", "embed") ||
+                node.hasAttr("data-player") ||
+                node.hasAttr("data-player-url") ||
+                node.hasAttr("data-embed") ||
+                node.hasAttr("data-video") ||
+                node.hasAttr("data-file") ||
+                node.hasAttr("data-hls")
+
             listOf(
                 node.attr("src"),
                 node.attr("data-src"),
+                node.attr("data-lazy-src"),
                 node.attr("data-url"),
                 node.attr("data-embed"),
                 node.attr("data-player-url"),
                 node.attr("data-file"),
                 node.attr("data-hls"),
                 node.attr("data-video"),
-            ).forEach { raw -> absolute(raw, base)?.let(found::add) }
+            ).forEach { raw ->
+                val candidate = absolute(raw, base) ?: return@forEach
+                if (isPlayerElement || looksLikePlayer(candidate) || mediaType(candidate) != null) {
+                    found.add(candidate)
+                }
+            }
         }
 
         document.select("script:not([src]), script[type*=json]")
