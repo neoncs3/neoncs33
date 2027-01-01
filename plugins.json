@@ -400,10 +400,10 @@
     },
     {
         "iconUrl": "https://minidiziizle.com/favicon.ico",
-        "fileHash": "sha256-07fd9426a1133eeb84e0a1ffd9a1945f4b658e1390cf6e54f2036788b4df9f5c",
+        "fileHash": "sha256-a94522d8f6324fcbd815966ca0e0c1cdd7968a164f94cd9e89c5aa1f7a52d391",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 90185,
+        "fileSize": 90209,
         "status": 1,
         "language": "tr",
         "authors": [
