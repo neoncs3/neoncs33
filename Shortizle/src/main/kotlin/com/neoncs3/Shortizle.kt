@@ -306,7 +306,7 @@ class Shortizle : NeonMainAPI() {
         // Shortizle's catalog posters use this storage path, but some site
         // revisions expose a direct CDN URL or a CSS background instead.
         val pattern = Regex(
-            """(?i)(?:https?:)?//[a-z0-9.-]+(?::\d+)?/storage/posters/[a-z0-9][a-z0-9._-]*(?:\.(?:webp|jpe?g|png|avif|gif|bmp))?(?:\?[^"'<>\\s]*)?|/storage/posters/[a-z0-9][a-z0-9._-]*(?:\.(?:webp|jpe?g|png|avif|gif|bmp))?(?:\?[^"'<>\\s]*)?"""
+            """(?i)(?:https?:)?//[a-z0-9.-]+(?::\d+)?/storage/posters/[a-z0-9][a-z0-9._-]*(?:\.(?:webp|jpe?g|png|avif|gif|bmp))?(?:\?[^"'<>\s]*)?|/storage/posters/[a-z0-9][a-z0-9._-]*(?:\.(?:webp|jpe?g|png|avif|gif|bmp))?(?:\?[^"'<>\s]*)?"""
         )
         pattern.findAll(text)
             .mapNotNull { usablePoster(it.value, base) }
