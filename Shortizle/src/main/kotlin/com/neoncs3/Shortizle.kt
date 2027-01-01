@@ -352,12 +352,17 @@ class Shortizle : NeonMainAPI() {
                     }
                     .sortedBy { key ->
                         when {
-                            key.contains("poster_gradient", true) -> 0
-                            key.contains("poster", true) -> 1
+                            key.equals("poster", true) ||
+                                key.equals("poster_url", true) ||
+                                key.equals("poster_path", true) ||
+                                key.equals("poster_image", true) -> 0
+                            key.contains("poster", true) &&
+                                !key.contains("gradient", true) -> 1
                             key.contains("cover", true) -> 2
                             key.contains("thumbnail", true) || key.contains("thumb", true) -> 3
-                            key.contains("image", true) -> 4
-                            else -> 5
+                            key.contains("image", true) || key.contains("artwork", true) -> 4
+                            key.contains("poster_gradient", true) -> 5
+                            else -> 6
                         }
                     }
                 // Detail Inertia payloads wrap the title under props/title/data.
