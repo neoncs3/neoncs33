@@ -399,6 +399,26 @@
         "name": "JetFilmizle"
     },
     {
+        "iconUrl": "https://minidiziizle.com/favicon.ico",
+        "fileHash": "sha256-f63abeb26bd33e0aecc45fe2890facf44e80f96c3f90963693beb1d800385382",
+        "apiVersion": 1,
+        "repositoryUrl": "https://github.com/neoncs3/neoncs33",
+        "fileSize": 84984,
+        "status": 1,
+        "language": "tr",
+        "authors": [
+            "neoncs3"
+        ],
+        "tvTypes": [
+            "TvSeries"
+        ],
+        "version": 1,
+        "internalName": "MiniDiziIzle",
+        "description": "MiniDiziIzle mini dizi sa\u011flay\u0131c\u0131s\u0131",
+        "url": "https://raw.githubusercontent.com/neoncs3/neoncs33/builds/MiniDiziIzle.cs3",
+        "name": "MiniDiziIzle"
+    },
+    {
         "iconUrl": "https://tv.newtane.com/favicon.ico",
         "fileHash": "sha256-374796e9d52672c10e7a33c882f776d262ad847429a14ff865537bbc15e6007c",
         "apiVersion": 1,
