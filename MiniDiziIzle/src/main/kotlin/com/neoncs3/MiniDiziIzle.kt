@@ -908,6 +908,135 @@ class MiniDiziIzleProvider : NeonMainAPI() {
         return emitted || extractorFound
     }
 
+    /**
+     * MiniDiziIzle creates the actual HLS URL through its own playback API.
+     * The episode HTML only exposes the episode id and a short-lived token,
+     * so generic iframe/URL scanning alone cannot resolve this player.
+     */
+    private suspend fun loadMiniDiziPlaybackApi(
+        document: Document,
+        episodeUrl: String,
+        subtitleCallback: (SubtitleFile) -> Unit,
+        callback: (ExtractorLink) -> Unit,
+    ): Boolean {
+        val player = document.selectFirst(".mdz-oynatici[data-bolum][data-jeton]")
+            ?: return false
+
+        val episodeId = player.attr("data-bolum").trim()
+        val token = player.attr("data-jeton").trim()
+        if (episodeId.isBlank() || token.isBlank()) return false
+
+        val isPool = player.attr("data-havuz").trim().lowercase(Locale.ROOT) in
+            setOf("1", "true", "yes")
+
+        val endpointNames = if (isPool) {
+            listOf("pool-playback", "playback")
+        } else {
+            listOf("playback", "pool-playback")
+        }
+        val languageOptions = listOf(
+            "dublaj" to "Türkçe Dublaj",
+            "altyazi" to "Türkçe Altyazılı",
+        )
+
+        val seenStreams = linkedSetOf<String>()
+        val seenSubtitles = linkedSetOf<String>()
+        var emitted = false
+
+        for ((languageKey, languageLabel) in languageOptions) {
+            for (endpoint in endpointNames) {
+                val apiUrl = "$mainUrl/wp-json/minidizizle/v1/$endpoint/$episodeId" +
+                    "?token=${URLEncoder.encode(token, "UTF-8")}&lang=$languageKey"
+
+                val apiResponse = runCatching {
+                    app.get(
+                        apiUrl,
+                        headers = siteHeaders + mapOf(
+                            "Referer" to episodeUrl,
+                            "Origin" to mainUrl,
+                            "Accept" to "application/json, text/plain, */*",
+                        ),
+                        referer = episodeUrl,
+                        timeout = 10_000L,
+                        allowRedirects = true,
+                    )
+                }.getOrNull() ?: continue
+
+                if (!apiResponse.isSuccessful) continue
+                val json = runCatching {
+                    JSONObject(decodePlayerText(apiResponse.text))
+                }.getOrNull() ?: continue
+
+                val rawStream = sequenceOf(
+                    json.optString("video_url"),
+                    json.optString("stream_url"),
+                    json.optString("url"),
+                ).firstOrNull {
+                    it.isNotBlank() && !it.equals("null", true) &&
+                        !it.equals("undefined", true)
+                } ?: continue
+
+                val streamUrl = absolute(rawStream, apiUrl) ?: continue
+                if (!seenStreams.add(streamUrl)) break
+
+                val rawSubtitle = sequenceOf(
+                    json.optString("altyazi_url"),
+                    json.optString("subtitle_url"),
+                    json.optString("subtitles"),
+                ).firstOrNull {
+                    it.isNotBlank() && !it.equals("null", true) &&
+                        !it.equals("undefined", true)
+                }
+
+                val subtitleUrl = absolute(rawSubtitle, apiUrl)
+                if (subtitleUrl != null && seenSubtitles.add(subtitleUrl)) {
+                    val subtitle = newSubtitleFile("Türkçe", subtitleUrl) {
+                        headers = playbackHeaders + mapOf(
+                            "Referer" to "$mainUrl/",
+                            "Origin" to mainUrl,
+                        )
+                    }
+                    subtitleCallback(subtitle)
+                }
+
+                val declaredType = json.optString("tur")
+                val linkType = if (
+                    declaredType.equals("hls", true) ||
+                    mediaType(streamUrl) == ExtractorLinkType.M3U8 ||
+                    streamUrl.contains(".m3u8", true)
+                ) {
+                    ExtractorLinkType.M3U8
+                } else {
+                    mediaType(streamUrl) ?: ExtractorLinkType.VIDEO
+                }
+
+                val streamHeaders = playbackHeaders + mapOf(
+                    "Referer" to "$mainUrl/",
+                    "Origin" to mainUrl,
+                )
+
+                callback(
+                    newExtractorLink(
+                        name,
+                        "$name • $languageLabel",
+                        streamUrl,
+                        linkType,
+                    ) {
+                        this.referer = "$mainUrl/"
+                        this.quality = qualityFromText(streamUrl)
+                            .takeIf { it != Qualities.Unknown.value }
+                            ?: Qualities.P1080.value
+                        this.headers = streamHeaders
+                    }
+                )
+                emitted = true
+                break
+            }
+        }
+
+        return emitted
+    }
+
     override suspend fun loadLinks(
         data: String,
         isCasting: Boolean,
@@ -934,6 +1063,11 @@ class MiniDiziIzleProvider : NeonMainAPI() {
             ?: return false
 
         extractSubtitles(document, pageUrl, subtitleCallback)
+
+        // Resolve the site's API player first; it returns the signed HLS URL.
+        if (loadMiniDiziPlaybackApi(document, pageUrl, subtitleCallback, callback)) {
+            return true
+        }
 
         val candidates = extractPageCandidates(document, pageUrl)
             .distinct()
