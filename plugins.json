@@ -441,10 +441,10 @@
     },
     {
         "iconUrl": "https://shortizle.com/favicon.ico",
-        "fileHash": "sha256-324abcf7c1de99947d06671635b2aa8f8ceb437b0ba78064973149e7b523487a",
+        "fileHash": "sha256-8197a2a58dc6e4bcb621f163b3fb1ca5160806eeb1c166dd035274476141fc1e",
         "apiVersion": 1,
         "repositoryUrl": "https://github.com/neoncs3/neoncs33",
-        "fileSize": 111024,
+        "fileSize": 111791,
         "status": 1,
         "language": "tr",
         "authors": [
