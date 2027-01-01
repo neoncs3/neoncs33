@@ -1,14 +1,14 @@
-# 🟢 JetFilmizle
+# 🟡 JetFilmizle
 
 Kodda kayıtlı domain: https://jetfilmizle.app
 
-Son HTTP URL: https://jetfilmizle.uk
+Son HTTP URL: https://jetfilmizle.app
 
-HTTP: ✅ 200
+HTTP: ❌ 403
 
-Anti-bot engeli: hayır
+Anti-bot engeli: evet
 
-Sayfa başlığı: JetFilmizle | En iyi 1080p Full HD film sitesi | Film izle
+Sayfa başlığı: Access denied | jetfilmizle.app used Cloudflare to restrict access | jetfilmizle.app | Cloudflare
 
 Canlı medya ipucu: 0 media URL, 0 iframe
 
