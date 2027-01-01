@@ -61,7 +61,14 @@ class MiniDiziIzleProvider : NeonMainAPI() {
         CataloguePage("Aşk", "$mainUrl/kategori/ask/"),
         CataloguePage("İntikam", "$mainUrl/kategori/intikam/"),
         CataloguePage("Gizli Kimlik", "$mainUrl/kategori/gizli-kimlik/"),
+        CataloguePage("Dram", "$mainUrl/kategori/dramalar/"),
+        CataloguePage("Aile Dramı", "$mainUrl/kategori/aile/"),
         CataloguePage("Romantik", "$mainUrl/kategori/romantik/"),
+        CataloguePage("Milyarder", "$mainUrl/kategori/milyarder/"),
+        CataloguePage("CEO", "$mainUrl/kategori/ceo/"),
+        CataloguePage("Mafya", "$mainUrl/kategori/mafya/"),
+        CataloguePage("Fantastik", "$mainUrl/kategori/fantastik/"),
+        CataloguePage("Gizem", "$mainUrl/kategori/gizem/"),
     )
 
     override val mainPage = buildList {
