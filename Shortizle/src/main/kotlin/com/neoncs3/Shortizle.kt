@@ -318,7 +318,18 @@ class Shortizle : NeonMainAPI() {
             .firstNotNullOfOrNull { usablePoster(it.groupValues[1], base) }
         if (cssUrl != null) return cssUrl
 
-        return usablePoster(text.trim().trim('"', 0x27.toChar()), base)
+        val candidate = text.trim().trim('"', 0x27.toChar())
+        val looksLikeUrl = candidate.startsWith("http://", true) ||
+            candidate.startsWith("https://", true) ||
+            candidate.startsWith("//") ||
+            candidate.startsWith("/") ||
+            candidate.startsWith("storage/", true) ||
+            candidate.startsWith("uploads/", true) ||
+            candidate.startsWith("images/", true) ||
+            Regex("""(?i)^[^\\s"'<>]+\\.(?:webp|jpe?g|png|avif|gif|bmp)(?:[?#].*)?$""")
+                .containsMatchIn(candidate)
+
+        return if (looksLikeUrl) usablePoster(candidate, base) else null
     }
 
     private fun posterFromCatalogValue(
@@ -329,7 +340,7 @@ class Shortizle : NeonMainAPI() {
         if (value == null || value == JSONObject.NULL || depth > 5) return null
 
         return when (value) {
-            is String -> posterFromMarkup(value, base) ?: usablePoster(value.trim(), base)
+            is String -> posterFromMarkup(value, base)
 
             is JSONObject -> {
                 val keys = value.keys().asSequence()
