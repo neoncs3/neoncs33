@@ -19,10 +19,10 @@ Not: Bu rapor kaynak kodunun yapısını ve site HTTP erişimini ölçer; gerçe
 - Search: ✅
 - Load: ✅
 - LoadLinks: ✅
-- Metadata: ❌
-- Video resolver: ❌
-- Subtitles: ❌
-- Cache/fallback: ❌
+- Metadata: ✅
+- Video resolver: ✅
+- Subtitles: ✅
+- Cache/fallback: ✅
 - TMDB playback yasağı: ✅
 
 Kaynak: MiniDiziIzle/src/main/kotlin/com/neoncs3/MiniDiziIzle.kt
