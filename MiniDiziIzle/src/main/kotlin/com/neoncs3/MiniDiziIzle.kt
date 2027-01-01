@@ -495,7 +495,7 @@ class MiniDiziIzleProvider : NeonMainAPI() {
             platform?.let { add("Platform: $it") }
             totalEpisodes?.let { add("Toplam bölüm: $it") }
             language?.let { add("Dil: $it") }
-        }.distinct().joinToString("\n\n").ifBlank { null }
+        }.distinct().joinToString("\n\n").takeIf { it.isNotBlank() }
 
         return newTvSeriesLoadResponse(title, pageUrl, TvType.TvSeries, episodes) {
             posterUrl = poster
