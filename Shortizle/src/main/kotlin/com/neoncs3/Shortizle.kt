@@ -118,7 +118,8 @@ class Shortizle : NeonMainAPI() {
      */
     private suspend fun inertiaPageFor(
         url: String,
-        referer: String = mainUrl + "/"
+        referer: String = mainUrl + "/",
+        timeoutMs: Long = 8_000L
     ): JSONObject? {
         val normalized = absolute(url, mainUrl) ?: return null
         val cacheKey = "shortizle:inertia:" + normalized
@@ -146,7 +147,7 @@ class Shortizle : NeonMainAPI() {
                 normalized,
                 headers = headers,
                 referer = referer,
-                timeout = 8_000L,
+                timeout = timeoutMs,
                 allowRedirects = true
             ).takeIf { it.isSuccessful }?.text?.takeIf { it.isNotBlank() }
         }.getOrNull()
@@ -516,7 +517,7 @@ class Shortizle : NeonMainAPI() {
 
         // Resolve detail pages in small parallel batches. This is deliberately
         // bounded so a category with many missing posters cannot stall the home page.
-        for (batch in candidates.chunked(4)) {
+        for (batch in candidates.chunked(8)) {
             val results = coroutineScope {
                 batch.map { item ->
                     async(Dispatchers.IO) {
@@ -536,8 +537,23 @@ class Shortizle : NeonMainAPI() {
                             }.getOrNull()
 
                             val contentRoot = detail?.selectFirst("main, article") ?: detail?.body()
-                            val poster = detail?.let { detailPoster(it, item.url) }
+                            val htmlPoster = detail?.let { detailPoster(it, item.url) }
                                 ?: contentRoot?.let { posterFrom(it, item.url) }
+
+                            // If a detail page is blocked or its image is rendered
+                            // only from Inertia props, inspect its JSON response too.
+                            val jsonPoster = if (htmlPoster.isNullOrBlank()) {
+                                runCatching {
+                                    inertiaPageFor(
+                                        item.url,
+                                        mainUrl + "/",
+                                        detailTimeoutMs
+                                    )?.let { posterFromCatalogValue(it, item.url) }
+                                }.getOrNull()
+                            } else {
+                                null
+                            }
+                            val poster = htmlPoster ?: jsonPoster
 
                             when {
                                 !poster.isNullOrBlank() ->
@@ -616,8 +632,10 @@ class Shortizle : NeonMainAPI() {
 
         return fillMissingPosters(
             merged,
-            maxDetailLookups = 8,
-            detailTimeoutMs = 3_000L
+            // Category pages can contain 60 records. Do not stop after the first
+            // handful: every missing card on the current page gets a poster lookup.
+            maxDetailLookups = items.size,
+            detailTimeoutMs = 2_500L
         )
     }
 
